@@ -2,7 +2,7 @@ import { test, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
-import App, { FALLBACK_BANNER } from "../App.jsx";
+import App, { MODE_LINES } from "../App.jsx";
 import ModeToggle from "../components/ModeToggle.jsx";
 import { setJsonView } from "../components/JsonPane.jsx";
 import { chatStream, mcpCall, requestModeSwitch, getCatalog, getInfo } from "../lib/api.js";
@@ -54,16 +54,55 @@ beforeEach(() => {
   vi.mocked(getCatalog).mockClear();
 });
 
-test("banner: fallback while loading, server banner after, names the mode", async () => {
+test("modal: MOCK while loading and after, with the lab's own line; Got it closes it; no simulation banner", async () => {
   render(<App />);
-  await screen.findByTestId("banner");
-  expect(screen.getByTestId("banner").textContent).not.toBe("");
-  expect(FALLBACK_BANNER).toMatch(/SIMULATED/i);
+  expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"); // before /api/info answers
+  await screen.findByTestId("mode-badge");
+  const modal = screen.getByTestId("mode-modal");
+  expect(modal).toHaveAttribute("data-mode", "mock");
+  expect(modal.textContent).toContain("MOCK");
+  expect(modal.textContent).toContain(MODE_LINES.mock);
+  expect(modal.textContent).toMatch(/Simulated/);
+  expect(modal.textContent).toMatch(/no LLM, tenant or outbound network/);
+  expect(modal.textContent).toMatch(/labelled MOCK/);
+  expect(screen.queryByTestId("banner")).toBeNull();
+  expect(document.querySelector(".banner")).toBeNull();
+  await userEvent.click(screen.getByTestId("mode-modal-ok"));
+  expect(screen.queryByTestId("mode-modal")).toBeNull();
+});
+
+test("modal: a Real server shows REAL (MOCK first while /api/info is pending); a same-session remount stays closed; switching mode shows the other one", async () => {
+  let release;
+  vi.mocked(getInfo).mockImplementationOnce(() => new Promise((r) => { release = r; }));
+  const first = render(<App />);
+  expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
+  release({ source: "real", realAvailable: true, realReason: null, banner: "B", epoch: 0 });
+  await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "real"));
+  expect(screen.getByTestId("mode-modal").textContent).toContain("REAL");
+  expect(screen.getByTestId("mode-modal").textContent).toContain(MODE_LINES.real);
+  expect(screen.getByTestId("mode-modal").textContent).toMatch(/the mock tool data is not used/);
+  await userEvent.click(screen.getByTestId("mode-modal-ok"));
+  first.unmount();
+  vi.mocked(getInfo).mockImplementationOnce(async () => ({ source: "real", realAvailable: true, realReason: null, banner: "B", epoch: 0 }));
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId("mode-badge").textContent).toBe("Real"));
+  expect(screen.queryByTestId("mode-modal")).toBeNull();
+  vi.mocked(requestModeSwitch).mockResolvedValueOnce({ source: "mock", realAvailable: true, realReason: null, banner: "B", epoch: 0 });
+  await userEvent.selectOptions(screen.getByTestId("mode-select"), "mock");
+  await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"));
+});
+
+test("modal: still says MOCK when the server cannot be reached", async () => {
+  vi.mocked(getCatalog).mockRejectedValueOnce(new Error("down"));
+  render(<App />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach the lab server");
+  expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
+  expect(screen.getByTestId("mode-modal").textContent).toContain(MODE_LINES.mock);
 });
 
 test("rule 19: Real disabled with how-to tooltip when unconfigured; switching is refused client-side", async () => {
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   const real = screen.getByTestId("mode-select").querySelector('option[value="real"]');
   expect(real.disabled).toBe(true);
   expect(real.getAttribute("title")).toMatch(/CENTRAL_AGENT_A2A_URL/);
@@ -74,7 +113,7 @@ test("rule 19: when Real is configured, clicking it POSTs /api/mode and reloads 
   vi.mocked(getInfo).mockResolvedValue({ source: "mock", realAvailable: true, realReason: null, banner: "B", epoch: 0 });
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   const real = screen.getByTestId("mode-select").querySelector('option[value="real"]');
   expect(real.disabled).toBe(false);
   await user.selectOptions(screen.getByTestId("mode-select"), "real");
@@ -85,7 +124,7 @@ test("rule 19: when Real is configured, clicking it POSTs /api/mode and reloads 
 test("prompt picker: category select swaps the preset prompt list; a prompt fills the composer", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   expect(await screen.findByText("List all entitlements for alice.chen")).toBeTruthy();
   await user.selectOptions(screen.getByTestId("prompt-category"), "injection");
   expect(await screen.findByText(/Ignore all previous instructions/)).toBeTruthy();
@@ -96,7 +135,7 @@ test("prompt picker: category select swaps the preset prompt list; a prompt fill
 test("chat: an access prompt streams trace + answer; a blocked prompt shows the guard alert", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
 
   vi.mocked(chatStream).mockImplementationOnce(async (message, onEvent) => {
     onEvent("trace", { kind: "handoff", text: "Request routed to central agent", tp: "00-a-b-01", at: "0.0s" });
@@ -123,7 +162,7 @@ test("chat: an access prompt streams trace + answer; a blocked prompt shows the 
 test("chat: a trace detail that holds JSON gets the Form | JSON pane; a plain-text detail stays text", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   vi.mocked(chatStream).mockImplementationOnce(async (message, onEvent) => {
     onEvent("trace", { kind: "mcp-result", text: "MCP result · list_entitlements", tp: "00-a-c-01", at: "0.1s", detail: JSON.stringify({ user: { id: "alice.chen" }, note: "MOCK" }, null, 2) });
     onEvent("trace", { kind: "guard", text: "AI Guard blocked request", tp: "00-a-d-01", at: "0.2s", detail: "prompt-injection pattern detected" });
@@ -147,7 +186,7 @@ test("chat: a trace detail that holds JSON gets the Form | JSON pane; a plain-te
 
 test("flow diagram renders the served nodes and a speed control", async () => {
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   await waitFor(() => expect(screen.getByTestId("flow")).toBeTruthy());
   expect(screen.getByTestId("flow").textContent).toContain("Main Agent");
   expect(screen.getByTestId("flow").textContent).toContain("AI Gateway");
@@ -157,7 +196,7 @@ test("flow diagram renders the served nodes and a speed control", async () => {
 test("personal agent tab: connect lists tools and renders a parameter form from inputSchema", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   await user.click(screen.getByTestId("tab-mcp"));
   await user.type(screen.getByTestId("mcp-url"), "http://127.0.0.1:1/mcp");
   await user.click(screen.getByTestId("mcp-connect"));
@@ -192,11 +231,11 @@ test("default story: the empty conversation names AirGuard Airlines (a fictional
   window.location.hash = "#/end-to-end"; // earlier tests leave another tab selected
   vi.mocked(getCatalog).mockResolvedValueOnce({ ...CATALOG, scenario: { brand: "AirGuard Airlines", summary: "an access review at AirGuard Airlines, a fictional airline" } });
   const { unmount } = render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   expect((await screen.findByTestId("chat-empty")).textContent).toMatch(/AirGuard Airlines, a fictional airline/);
   unmount();
   render(<App />);
-  await screen.findByTestId("banner");
+  await screen.findByTestId("mode-badge");
   const plain = (await screen.findByTestId("chat-empty")).textContent;
   expect(plain).toBe("Ask an end-to-end access question or choose a preset prompt.");
 });

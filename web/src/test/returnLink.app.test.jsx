@@ -1,5 +1,5 @@
 // Opened from Customer Agent LAB (UC-TOOL3 routes here): the strip and the header Back button show; nothing is preselected.
-// The banner is itself a role=note here, so the negative case looks for the named strip.
+// The named strip is the only role=note here (the simulation banner, itself a role=note, is gone).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import React from "react";
@@ -47,14 +47,14 @@ describe("return link", () => {
     for (const [h, f] of pins) expect(createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex"), f).toBe(h);
   });
 
-  it("?from=customer-agent: banner first, strip right below, header Back in the tools", async () => {
+  it("?from=customer-agent: the strip is first in main (no banner), header Back in the tools", async () => {
     window.history.replaceState(null, "", "/?from=customer-agent&uc=UC-TOOL3&vertical=banking");
     render(<App />);
     const note = await screen.findByRole("note", NOTE);
     expect(note.textContent).toContain("UC-TOOL3");
-    expect(screen.getByTestId("banner").nextElementSibling).toBe(note);
+    expect(screen.queryByTestId("banner")).toBeNull();
     expect(document.querySelector("header.shell-bar .top-menu button.return-link--header")).not.toBeNull(); // header Back in the shell bar TopMenu
-    expect(document.querySelector("main").firstElementChild).toBe(screen.getByTestId("banner")); // shell bar first, then main with the banner first
+    expect(document.querySelector("main").firstElementChild).toBe(note); // shell bar first, then main with the strip first
     expect(document.body.querySelector("header.shell-bar").compareDocumentPosition(document.querySelector("main")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /Back to Customer Agent LAB/ })).toHaveLength(2);
   });
@@ -63,7 +63,7 @@ describe("return link", () => {
     for (const q of ["/", "/?from=elsewhere&uc=UC-TOOL3", "/?from=customer-agent&uc=%3Cb%3E", "/?from=customer-agent&uc=UC-TOOL3&vertical=a%20b"]) {
       window.history.replaceState(null, "", q);
       render(<App />);
-      await screen.findByTestId("banner");
+      await screen.findByTestId("mode-badge");
       await screen.findByRole("heading", { level: 1 });
       expect(screen.queryByRole("button", { name: /Back to/ })).toBeNull();
       expect(screen.queryByRole("note", NOTE)).toBeNull();

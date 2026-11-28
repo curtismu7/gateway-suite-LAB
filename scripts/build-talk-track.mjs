@@ -9,7 +9,7 @@ const { PROMPT_CATEGORIES } = await import(pathToFileURL(path.join(ROOT, 'server
 const lines = [];
 lines.push('# AI Gateway Suite LAB — talk track');
 lines.push('');
-lines.push('Open http://localhost:5750. Every page carries the simulation banner; the header has the Mock/Real toggle (rule 19).');
+lines.push('Open http://localhost:5750. The page opens on a Mock or Real modal that says which one it is; the header has the Mock/Real toggle (rule 19).');
 lines.push('');
 lines.push('## End to End');
 lines.push('');

@@ -20,3 +20,4 @@ node ~/Development/demo-kit-base/scripts/conformance.mjs . --new --tier=Demo
 - Node 26, tests with a glob (`node --test test/*.test.js`), no `crypto.generateKeyPairSync('ec')`.
 - Ports 5750-5759; forbidden ports list in `server/src/safety.js`.
 - Diagrams load by name from `server/diagrams` (diagram-studio/1); no hand-built nodes in the UI.
+- Real-or-mock modal: `web/src/mode-modal/` is vendored byte for byte from `AI-DEMO-Standalone/shared/mode-modal` (pin `mode-modal.sha256`, checked by `web/src/test/mode-modal.pin.test.js`); never edit it, change `shared/mode-modal/` first. It replaced the simulation banner; the lines (Mock and Real) are `MODE_LINES` in `web/src/App.jsx`. `/api/info` and `/api/catalog` still send a `banner` text (server tests pin it); the web does not read it. Any Playwright or walk script must close the modal first (`mode-modal-ok`) or set sessionStorage `gws-mode-seen-mock` and `gws-mode-seen-real` to `"1"`.
