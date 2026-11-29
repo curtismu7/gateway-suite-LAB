@@ -54,11 +54,11 @@ beforeEach(() => {
   vi.mocked(getCatalog).mockClear();
 });
 
-test("modal: MOCK while loading and after, with the lab's own line; Got it closes it; no simulation banner", async () => {
+test("modal: none while loading, MOCK once /api/info answers, with the lab's own line; Got it closes it; no simulation banner", async () => {
   render(<App />);
-  expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"); // before /api/info answers
+  expect(screen.queryByTestId("mode-modal")).toBeNull(); // before /api/info answers: the mode is not known
   await screen.findByTestId("mode-badge");
-  const modal = screen.getByTestId("mode-modal");
+  const modal = await screen.findByTestId("mode-modal");
   expect(modal).toHaveAttribute("data-mode", "mock");
   expect(modal.textContent).toContain("MOCK");
   expect(modal.textContent).toContain(MODE_LINES.mock);
@@ -71,16 +71,16 @@ test("modal: MOCK while loading and after, with the lab's own line; Got it close
   expect(screen.queryByTestId("mode-modal")).toBeNull();
 });
 
-test("modal: a Real server shows REAL (MOCK first while /api/info is pending); a same-session remount stays closed; switching mode shows the other one", async () => {
+test("modal: a Real server shows REAL (nothing while /api/info is pending); a same-session remount stays closed; switching mode shows the other one", async () => {
   let release;
   vi.mocked(getInfo).mockImplementationOnce(() => new Promise((r) => { release = r; }));
   const first = render(<App />);
-  expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
+  expect(screen.queryByTestId("mode-modal")).toBeNull();
   release({ source: "real", realAvailable: true, realReason: null, banner: "B", epoch: 0 });
   await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "real"));
   expect(screen.getByTestId("mode-modal").textContent).toContain("REAL");
   expect(screen.getByTestId("mode-modal").textContent).toContain(MODE_LINES.real);
-  expect(screen.getByTestId("mode-modal").textContent).toMatch(/the mock tool data is not used/);
+  expect(screen.getByTestId("mode-modal").textContent).toMatch(/No mock data is used/); expect(screen.getByTestId("mode-modal").textContent).toMatch(/not the hops inside the agent/);
   await userEvent.click(screen.getByTestId("mode-modal-ok"));
   first.unmount();
   vi.mocked(getInfo).mockImplementationOnce(async () => ({ source: "real", realAvailable: true, realReason: null, banner: "B", epoch: 0 }));
@@ -92,12 +92,11 @@ test("modal: a Real server shows REAL (MOCK first while /api/info is pending); a
   await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"));
 });
 
-test("modal: still says MOCK when the server cannot be reached", async () => {
+test("modal: none when the server cannot be reached (the mode is not known)", async () => {
   vi.mocked(getCatalog).mockRejectedValueOnce(new Error("down"));
   render(<App />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach the lab server");
-  expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
-  expect(screen.getByTestId("mode-modal").textContent).toContain(MODE_LINES.mock);
+  expect(screen.queryByTestId("mode-modal")).toBeNull();
 });
 
 test("rule 19: Real disabled with how-to tooltip when unconfigured; switching is refused client-side", async () => {

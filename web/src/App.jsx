@@ -13,10 +13,10 @@ import TalkTrackTab from "./tabs/TalkTrackTab.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
 
 export const TABS = [["end-to-end", "End to End"], ["mcp", "Personal Agent"], ["talk", "Talk track"]];
-// The Real-or-mock modal's lines (shared/mode-modal), shortened from the old simulation banner. Until /api/info answers (or if it fails) the modal says MOCK.
+// The Real-or-mock modal's lines (shared/mode-modal), shortened from the old simulation text. Until /api/info answers (or if it fails) the modal shows nothing (mode null).
 export const MODE_LINES = {
   mock: "Simulated: the central agent, AI Guard blocks, MCP tools and LLM answer come from a deterministic in-process responder, with no LLM, tenant or outbound network. Mock-issued values are labelled MOCK.",
-  real: "Chat is relayed to the configured central agent with the owner's key. The trace and diagram show live hops; the mock tool data is not used.",
+  real: "Chat is relayed to your configured central agent over A2A, with its bearer key if one is set; only the answer and any AI Guard block come back. The trace and diagram mark just the hand-off and the result, not the hops inside the agent, and the Personal Agent tab talks to the MCP server URL you enter. No mock data is used.",
 };
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not remembered */ } };
@@ -66,7 +66,7 @@ export default function App() {
   const source = info?.source ?? "mock";
 
   // Standard app shell (STANDALONE-UI-PATTERNS section 1): the Core Dark shell bar first, then <main>; the hand-off strip is its first child.
-  // The Real-or-mock modal replaced the simulation banner. Loading and error states keep the same order.
+  // The Real-or-mock modal replaced the old simulation text. Loading and error states keep the same order.
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
@@ -112,7 +112,7 @@ export default function App() {
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/gateway-suite-LAB#readme" />
       <footer><p className="muted small">{source === "real" ? "Real mode: chat is relayed to the configured central agent." : "Mock mode: every agent, gateway, tool and answer is simulated in-process."}</p></footer>
       <div aria-live="polite" className="visually-hidden">{announce}</div>
-      <ModeModal mode={source} lines={MODE_LINES} storageKey="gws-mode" />
+      <ModeModal mode={info ? source : null} lines={MODE_LINES} storageKey="gws-mode" />
     </>
   );
 }

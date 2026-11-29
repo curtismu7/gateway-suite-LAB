@@ -94,7 +94,7 @@ export const STORIES = [
     title: 'Mock to Real without a restart',
     steps: [
       '{{cast:analyst}} flips the header toggle from Mock to Real.',
-      '{{cast:concierge}} starts answering from the configured central agent; the banner changes text.',
+      '{{cast:concierge}} starts answering from the configured central agent; the mode modal and the header badge change to REAL.',
     ],
   },
 ];
