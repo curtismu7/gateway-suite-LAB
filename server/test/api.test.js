@@ -211,6 +211,54 @@ test('mcp/connect without a URL is a 502-bad-url; tools/call when disconnected i
   assert.equal((await call(app, 'POST', '/api/mcp/tools/call', { name: 'who_has_role' })).status, 409);
 });
 
+test('mcp/connect in Mock refuses every non-loopback host with 409 before any request; the real netguard records zero attempts', async () => {
+  netguardAttempts().length = 0;
+  const app = mk(); // no Real configured: Mock
+  for (const url of ['https://agent.example.com/mcp', 'http://10.1.2.3:9000/mcp', 'http://127.0.0.1@evil.example.com/mcp', 'http://localhost.evil.example.com/mcp']) {
+    const r = await call(app, 'POST', '/api/mcp/connect', { url, authHeader: 'Bearer x' });
+    assert.equal(r.status, 409, url);
+    assert.equal(r.json.error, 'mock_mode', url);
+  }
+  assert.deepEqual(netguardAttempts(), []);
+});
+
+test('mcp/connect in Mock still connects to the mock MCP server on loopback', async () => {
+  const mock = await startMockMcpServer();
+  try {
+    const r = await call(mk(), 'POST', '/api/mcp/connect', { url: mock.url });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.connected, true);
+  } finally { mock.server.close(); }
+});
+
+test('mcp/connect in Real is not gated: loopback connects, another host goes to the netguard (502, attempt recorded)', async () => {
+  const mock = await startMockMcpServer();
+  const mode = createMode({ env: { CENTRAL_AGENT_A2A_URL: 'https://agent.example.com/a2a' } });
+  assert.equal(mode.source(), 'real');
+  const app = createApp({ health: createHealth({ intervalMs: 3_600_000 }), mode });
+  try {
+    const ok = await call(app, 'POST', '/api/mcp/connect', { url: mock.url });
+    assert.equal(ok.status, 200);
+    netguardAttempts().length = 0;
+    const other = await call(app, 'POST', '/api/mcp/connect', { url: 'http://192.0.2.7:9000/mcp' });
+    assert.equal(other.status, 502);
+    assert.ok(netguardAttempts().length > 0);
+    netguardAttempts().length = 0;
+  } finally { mock.server.close(); }
+});
+
+test('switching Real to Mock ends the Personal Agent connection, so a Real connection cannot be used in Mock', async () => {
+  const mock = await startMockMcpServer();
+  const mode = createMode({ env: { CENTRAL_AGENT_A2A_URL: 'https://agent.example.com/a2a' } });
+  const app = createApp({ health: createHealth({ intervalMs: 3_600_000 }), mode });
+  try {
+    assert.equal((await call(app, 'POST', '/api/mcp/connect', { url: mock.url })).json.connected, true);
+    assert.equal((await call(app, 'POST', '/api/mode', { source: 'mock' })).status, 200);
+    assert.equal((await call(app, 'GET', '/api/mcp/status')).json.connected, false);
+    assert.equal((await call(app, 'POST', '/api/mcp/tools/call', { name: 'who_has_role' })).status, 409);
+  } finally { mock.server.close(); }
+});
+
 test('safety: host check refuses a spoofed Host; extra hosts need LAB_ALLOWED_HOSTS', async () => {
   const app = mk();
   const server = http.createServer(app);

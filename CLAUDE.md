@@ -15,7 +15,7 @@ node ~/Development/demo-kit-base/scripts/conformance.mjs . --new --tier=Demo
 
 - **Mock/Real toggle (rule 19)**: `POST /api/mode` exactly `{"source":"mock"|"real"}`; Real unconfigured → 409 + how-to (`CENTRAL_AGENT_A2A_URL` in `~/Development/.env`). Default Real if configured else Mock. Never mention Chinese content or real tenant identifiers.
 - **Loopback only**: bind 127.0.0.1 unless `GWS_BIND`; Host check + same-origin writes; compose publishes `127.0.0.1:` only (pinned by a test).
-- **Netguard**: Mock mode = zero non-loopback outbound (test asserts it). Real mode allows ONLY the configured central agent / trace hosts plus loopback.
+- **Netguard**: Mock mode = zero non-loopback outbound (test asserts it; the netguard allowlist is built once at startup, so `POST /api/mcp/connect` itself answers 409 `mock_mode` to any non-loopback URL in Mock, and a switch to Mock disconnects Personal Agent sessions). Real mode allows ONLY the configured central agent / trace hosts plus loopback.
 - **Secrets**: the bearer key is write-only — never returned by any API, never logged. Mock values labelled MOCK.
 - Node 26, tests with a glob (`node --test test/*.test.js`), no `crypto.generateKeyPairSync('ec')`.
 - Ports 5750-5759; forbidden ports list in `server/src/safety.js`.

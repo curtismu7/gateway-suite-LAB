@@ -63,7 +63,7 @@ test("modal: none while loading, MOCK once /api/info answers, with the lab's own
   expect(modal.textContent).toContain("MOCK");
   expect(modal.textContent).toContain(MODE_LINES.mock);
   expect(modal.textContent).toMatch(/Simulated/);
-  expect(modal.textContent).toMatch(/chat sends nothing out/);
+  expect(modal.textContent).toMatch(/nothing leaves this machine/);
   expect(modal.textContent).toMatch(/labelled MOCK/);
   expect(screen.queryByTestId("banner")).toBeNull();
   expect(document.querySelector(".banner")).toBeNull();
