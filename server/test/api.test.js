@@ -19,7 +19,7 @@ import { startMockMcpServer } from '../src/mockMcpServer.js';
 import { connectMcp, callTool } from '../src/mcpClient.js';
 import { traceparent } from '../src/trace.js';
 
-installNetguard(); // no test in this file is allowed to reach a real host
+const netguardAllow = installNetguard().allow; // no test in this file is allowed to reach a real host (a test may add one host to this set, and must remove it)
 
 // Tests must not depend on the author's ~/Development/.env: point loadSharedEnv at a nonexistent
 // file so Real mode is unconfigured unless a test explicitly passes its own env (portable-tests rule).
@@ -218,6 +218,7 @@ test('mcp/connect in Mock refuses every non-loopback host with 409 before any re
     const r = await call(app, 'POST', '/api/mcp/connect', { url, authHeader: 'Bearer x' });
     assert.equal(r.status, 409, url);
     assert.equal(r.json.error, 'mock_mode', url);
+    assert.match(r.json.message, /only to an MCP server on this machine \(loopback\)/, url);
   }
   assert.deepEqual(netguardAttempts(), []);
 });
@@ -245,6 +246,49 @@ test('mcp/connect in Real is not gated: loopback connects, another host goes to 
     assert.ok(netguardAttempts().length > 0);
     netguardAttempts().length = 0;
   } finally { mock.server.close(); }
+});
+
+// A Real connect to a non-loopback allowlisted host that is still in flight when the mode flips to Mock
+// must not leave the session connected: session.connection is assigned only after client.connect, so the
+// switch's disconnect finds nothing to close. The slow stub holds the first request open until released.
+test('a Real connect to a non-loopback host that finishes after the switch to Mock is disconnected and refused with 409', async () => {
+  const mock = await startMockMcpServer();
+  const mockUrl = new URL(mock.url);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let arrived;
+  const arrival = new Promise((r) => { arrived = r; });
+  const slow = http.createServer(async (req, res) => {
+    arrived();
+    await gate;
+    const up = http.request({ host: '127.0.0.1', port: mockUrl.port, path: req.url, method: req.method, headers: req.headers }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      r.pipe(res);
+    });
+    req.pipe(up);
+  });
+  await new Promise((r) => slow.listen(0, '127.0.0.1', r));
+  const slowUrl = `http://[::ffff:127.0.0.1]:${slow.address().port}/mcp`; // reaches the stub on this machine, yet isLoopbackHost says no; allowlisted below
+  for (const h of ['::ffff:7f00:1', '[::ffff:7f00:1]']) netguardAllow.add(h); // the guard's closure keeps its first allowlist; a later installNetguard() would not widen it
+  const mode = createMode({ env: { CENTRAL_AGENT_A2A_URL: 'https://agent.example.com/a2a' } });
+  const app = createApp({ health: createHealth({ intervalMs: 3_600_000 }), mode });
+  try {
+    const pending = call(app, 'POST', '/api/mcp/connect', { url: slowUrl });
+    await arrival; // the connect is in flight, session.connection is not assigned yet
+    assert.equal((await call(app, 'POST', '/api/mode', { source: 'mock' })).status, 200);
+    release();
+    const done = await pending;
+    assert.equal(done.status, 409);
+    assert.equal(done.json.error, 'mock_mode');
+    assert.equal((await call(app, 'GET', '/api/mcp/status')).json.connected, false);
+    assert.equal((await call(app, 'POST', '/api/mcp/tools/call', { name: 'who_has_role' })).status, 409);
+  } finally {
+    release();
+    for (const h of ['::ffff:7f00:1', '[::ffff:7f00:1]']) netguardAllow.delete(h);
+    slow.closeAllConnections();
+    slow.close();
+    mock.server.close();
+  }
 });
 
 test('switching Real to Mock ends the Personal Agent connection, so a Real connection cannot be used in Mock', async () => {

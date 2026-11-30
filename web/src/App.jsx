@@ -15,7 +15,7 @@ import ModeModal from "./mode-modal/ModeModal.jsx";
 export const TABS = [["end-to-end", "End to End"], ["mcp", "Personal Agent"], ["talk", "Talk track"]];
 // The Real-or-mock modal's lines (shared/mode-modal), shortened from the old simulation text. Until /api/info answers (or if it fails) the modal shows nothing (mode null).
 export const MODE_LINES = {
-  mock: "Simulated: the central agent, AI Guard blocks, MCP tools and LLM answer come from a deterministic in-process responder, with no LLM or tenant, and nothing leaves this machine. The Personal Agent tab connects only to the mock MCP server on this machine. Mock-issued values are labelled MOCK.",
+  mock: "Simulated: the central agent, AI Guard blocks, MCP tools and LLM answer come from a deterministic in-process responder, with no LLM or tenant, and nothing leaves this machine. The Personal Agent tab connects only to an MCP server on this machine (loopback). Mock-issued values are labelled MOCK.",
   real: "Chat is relayed to your configured central agent over A2A, with its bearer key if set; only the answer and any AI Guard block come back, so the trace marks the hand-off and result, not the hops inside. The Personal Agent tab connects to the MCP URL you enter, but only on loopback or the configured agent host. No mock data is used.",
 };
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };

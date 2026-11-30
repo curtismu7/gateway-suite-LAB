@@ -251,14 +251,19 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const session = sessionOf(req);
     try {
       const url = validHttpUrl(req.body?.url, 'MCP server URL');
-      // Mock reaches only the mock MCP server on this machine: any other host is refused here,
+      // Mock reaches only an MCP server on this machine (loopback): any other host is refused here,
       // before a request is made (the netguard allowlist is built once at startup, not per mode).
-      if (mode.source() === 'mock' && !isLoopbackHost(new URL(url).hostname)) {
-        return res.status(409).json({ error: 'mock_mode', message: 'Mock mode connects only to the mock MCP server on this machine (loopback). Switch to Real to use another MCP server URL.' });
-      }
+      const mockRefusal = () => mode.source() === 'mock' && !isLoopbackHost(new URL(url).hostname);
+      const mockMessage = 'Mock mode connects only to an MCP server on this machine (loopback). Switch to Real to use another MCP server URL.';
+      if (mockRefusal()) return res.status(409).json({ error: 'mock_mode', message: mockMessage });
       const authHeader = typeof req.body?.authHeader === 'string' && req.body.authHeader ? req.body.authHeader : '';
       const baseUrl = `http://${req.headers.host}`;
       await connectMcp({ url, authHeader, session, baseUrl, authModule: await import('@modelcontextprotocol/sdk/client/auth.js') });
+      // A Real connect that was in flight when the mode flipped to Mock must not survive it.
+      if (mockRefusal()) {
+        await disconnectMcp(session);
+        return res.status(409).json({ error: 'mock_mode', message: mockMessage });
+      }
       res.json(mcpStatus(session));
     } catch (error) {
       if (error instanceof Error && error.message === 'OAUTH_REDIRECT' && session.pendingAuthUrl) {
