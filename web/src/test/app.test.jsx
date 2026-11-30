@@ -64,7 +64,7 @@ test("modal: none while loading, MOCK once /api/info answers, with the lab's own
   expect(modal.textContent).toContain(MODE_LINES.mock);
   expect(modal.textContent).toMatch(/Simulated/);
   expect(modal.textContent).toMatch(/nothing leaves this machine/);
-  expect(modal.textContent).toMatch(/labelled MOCK/);
+  expect(modal.textContent).toMatch(/only to an MCP server on this machine/);
   expect(screen.queryByTestId("banner")).toBeNull();
   expect(document.querySelector(".banner")).toBeNull();
   await userEvent.click(screen.getByTestId("mode-modal-ok"));
@@ -80,7 +80,7 @@ test("modal: a Real server shows REAL (nothing while /api/info is pending); a sa
   await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "real"));
   expect(screen.getByTestId("mode-modal").textContent).toContain("REAL");
   expect(screen.getByTestId("mode-modal").textContent).toContain(MODE_LINES.real);
-  expect(screen.getByTestId("mode-modal").textContent).toMatch(/No mock data is used/); expect(screen.getByTestId("mode-modal").textContent).toMatch(/not the hops inside/);
+  expect(screen.getByTestId("mode-modal").textContent).toMatch(/loopback or an allowed agent host only/); expect(screen.getByTestId("mode-modal").textContent).toMatch(/not the hops inside/);
   await userEvent.click(screen.getByTestId("mode-modal-ok"));
   first.unmount();
   vi.mocked(getInfo).mockImplementationOnce(async () => ({ source: "real", realAvailable: true, realReason: null, banner: "B", epoch: 0 }));
