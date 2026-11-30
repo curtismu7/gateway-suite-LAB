@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { hostCheck, sameOriginWrites, scanHosts, scanKeys, cleanText } from './safety.js';
+import { hostCheck, sameOriginWrites, scanHosts, scanKeys, cleanText, isLoopbackHost } from './safety.js';
 import { createHealth } from './health.js';
 import { createMode, MODES } from './mode.js';
 import { loadSharedEnv, realEndpoints } from './env.js';
@@ -111,11 +111,13 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
   api.get('/info', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(info()); });
 
   // Rule 19: POST /api/mode with exactly {"source": "mock"|"real"}. Real unconfigured -> 409.
-  api.post('/mode', (req, res) => {
+  api.post('/mode', async (req, res) => {
     const b = req.body;
     if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).length !== 1 || !MODES.includes(b.source)) return bad(res, 'body must be exactly {"source": "mock" or "real"}');
     if (b.source === 'real' && mode.info().realAvailable !== true) return res.status(409).json({ error: 'conflict', message: mode.info().realReason });
     mode.set(b.source);
+    // A Personal Agent connection made in Real must not outlive the switch to Mock.
+    if (b.source === 'mock') for (const s of sessions.values()) await disconnectMcp(s);
     return res.json({ ...mode.info(), banner: BANNER(mode.source()), epoch });
   });
 
@@ -249,9 +251,19 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const session = sessionOf(req);
     try {
       const url = validHttpUrl(req.body?.url, 'MCP server URL');
+      // Mock reaches only an MCP server on this machine (loopback): any other host is refused here,
+      // before a request is made (the netguard allowlist is built once at startup, not per mode).
+      const mockRefusal = () => mode.source() === 'mock' && !isLoopbackHost(new URL(url).hostname);
+      const mockMessage = 'Mock mode connects only to an MCP server on this machine (loopback). Switch to Real to use another MCP server URL.';
+      if (mockRefusal()) return res.status(409).json({ error: 'mock_mode', message: mockMessage });
       const authHeader = typeof req.body?.authHeader === 'string' && req.body.authHeader ? req.body.authHeader : '';
       const baseUrl = `http://${req.headers.host}`;
       await connectMcp({ url, authHeader, session, baseUrl, authModule: await import('@modelcontextprotocol/sdk/client/auth.js') });
+      // A Real connect that was in flight when the mode flipped to Mock must not survive it.
+      if (mockRefusal()) {
+        await disconnectMcp(session);
+        return res.status(409).json({ error: 'mock_mode', message: mockMessage });
+      }
       res.json(mcpStatus(session));
     } catch (error) {
       if (error instanceof Error && error.message === 'OAUTH_REDIRECT' && session.pendingAuthUrl) {

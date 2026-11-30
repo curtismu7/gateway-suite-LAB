@@ -10,9 +10,14 @@ import ReturnLink from "./return-link/ReturnLink.jsx";
 import EndToEndTab from "./tabs/EndToEndTab.jsx";
 import PersonalAgentTab from "./tabs/PersonalAgentTab.jsx";
 import TalkTrackTab from "./tabs/TalkTrackTab.jsx";
+import ModeModal from "./mode-modal/ModeModal.jsx";
 
 export const TABS = [["end-to-end", "End to End"], ["mcp", "Personal Agent"], ["talk", "Talk track"]];
-export const FALLBACK_BANNER = "MOCK mode. SIMULATED: the central agent, AI Guard blocks, MCP tools and LLM answer are a deterministic in-process responder. No tenant, no outbound network.";
+// The Real-or-mock modal's lines (shared/mode-modal), shortened from the old simulation text. Until /api/info answers (or if it fails) the modal shows nothing (mode null).
+export const MODE_LINES = {
+  mock: "Simulated: the central agent, AI Guard blocks, MCP tools and LLM answer come from an in-process responder, and nothing leaves this machine. The Personal Agent tab connects only to an MCP server on this machine.",
+  real: "Chat is relayed to your configured central agent over A2A; only the answer and any AI Guard block come back, not the hops inside. The Personal Agent tab connects to the MCP URL you enter, on loopback or an allowed agent host only.",
+};
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not remembered */ } };
 const tabFromHash = () => { const id = window.location.hash.replace(/^#\/?/, "").split("?")[0]; return TABS.some(([t]) => t === id) ? id : "end-to-end"; };
@@ -58,11 +63,10 @@ export default function App() {
   }, []);
 
   const loaded = !loadError && !!catalog;
-  const banner = loaded ? (info?.banner ?? FALLBACK_BANNER) : FALLBACK_BANNER;
   const source = info?.source ?? "mock";
 
-  // Standard app shell (STANDALONE-UI-PATTERNS section 1): the Core Dark shell bar first, then <main> whose first child is the
-  // simulation banner; the hand-off strip goes right below the banner. Loading and error states keep the same order.
+  // Standard app shell (STANDALONE-UI-PATTERNS section 1): the Core Dark shell bar first, then <main>; the hand-off strip is its first child.
+  // The Real-or-mock modal replaced the old simulation text. Loading and error states keep the same order.
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
@@ -96,7 +100,6 @@ export default function App() {
         )}
       </header>
       <main className="page" id="main" tabIndex={-1}>
-        <p className="banner" data-testid={loaded ? "banner" : undefined} role="note">{banner}</p>
         {loaded && <ReturnLink app="gateway-suite-lab" />}
         {!loaded
           ? (loadError ? <p className="alert" role="alert">Could not reach the lab server: {loadError}</p> : <p className="muted" role="status">Loading the AI Gateway Suite LAB…</p>)
@@ -109,6 +112,7 @@ export default function App() {
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/gateway-suite-LAB#readme" />
       <footer><p className="muted small">{source === "real" ? "Real mode: chat is relayed to the configured central agent." : "Mock mode: every agent, gateway, tool and answer is simulated in-process."}</p></footer>
       <div aria-live="polite" className="visually-hidden">{announce}</div>
+      <ModeModal mode={info ? source : null} lines={MODE_LINES} storageKey="gws-mode" />
     </>
   );
 }
