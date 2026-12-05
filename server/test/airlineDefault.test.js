@@ -1,4 +1,4 @@
-// The default story is AirGuard Airlines, a fictional airline (fleet spec 2026-11-28). The mock world is the same one
+// The default story is the fictional airline of the shared brand file, PingAir Airlines (specs 2026-11-28 and 2026-12-05). The mock world is the same one
 // the A2A lab uses; the vertical packs are airlines (default), finance, healthcare, retail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +14,7 @@ import { createHealth } from '../src/health.js';
 import { grantsFor, profile, respond } from '../src/mockAgent.js';
 import { MOCK_TOOLS, startMockMcpServer } from '../src/mockMcpServer.js';
 import { installNetguard } from '../src/netguard.js';
+import { AIRLINE, findRetiredNames } from '../src/brand/airlineBrand.js';
 
 installNetguard();
 
@@ -32,8 +33,8 @@ test('the default vertical is airlines; four packs, each with a story; unknown i
   assert.equal(STORIES[0].vertical, 'airlines', 'the first story shown is the airline one');
   for (const bad of [undefined, null, '', 'nope', '__proto__', 'Airlines']) assert.equal(verticalFrom(bad), 'airlines', String(bad));
   for (const v of ['finance', 'healthcare', 'retail']) assert.equal(verticalFrom(v), v, `${v} still selectable`);
-  assert.equal(SCENARIOS.airlines.brand, 'AirGuard Airlines');
-  assert.equal(CAST.brand.label, 'AirGuard Airlines');
+  assert.equal(SCENARIOS.airlines.brand, AIRLINE.name);
+  assert.equal(CAST.brand.label, AIRLINE.name);
 });
 
 test('customer.config: the shipped file says airlines; a saved finance/retail config keeps working; an unknown one falls back', () => {
@@ -64,7 +65,7 @@ test('undefined-token test covers the airlines pack: every airline story resolve
   assert.equal(new Set(ids).size, ids.length, 'story ids are unique');
 });
 
-test('the airline run shows AirGuard Airlines: catalog default, scenario, first story', async () => {
+test('the airline run shows PingAir Airlines: catalog default, scenario, first story', async () => {
   const server = http.createServer(createApp({ health: createHealth({ intervalMs: 3_600_000 }) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
@@ -72,7 +73,7 @@ test('the airline run shows AirGuard Airlines: catalog default, scenario, first 
     const res = await fetch(`http://127.0.0.1:${port}/api/catalog`, { headers: { host: `localhost:${port}` } });
     const cat = await res.json();
     assert.equal(cat.customer.vertical, 'airlines');
-    assert.equal(cat.scenario.brand, 'AirGuard Airlines');
+    assert.equal(cat.scenario.brand, AIRLINE.name);
     assert.match(cat.scenario.summary, /fictional airline/);
     assert.equal(cat.stories[0].vertical, 'airlines');
     assert.deepEqual(cat.verticals, VERTICALS);
@@ -80,15 +81,16 @@ test('the airline run shows AirGuard Airlines: catalog default, scenario, first 
     const text = JSON.stringify(cat) + STORIES.filter((s) => s.vertical === 'airlines').flatMap((s) => s.steps).map((t) => expandStory(t)).join('\n');
     assert.doesNotMatch(text, OTHER_BRANDS);
     for (const re of RETIRED) assert.doesNotMatch(text, re);
+    assert.deepEqual(findRetiredNames(text), [], 'a retired airline name is in the default page data');
   } finally { await new Promise((r) => server.close(r)); }
 });
 
-test('the mock world is AirGuard Airlines: people, resources, roles and .example emails; every grant is internally consistent', () => {
+test('the mock world is the PingAir Airlines one: people, resources, roles and .example emails; every grant is internally consistent', () => {
   const resources = new Set(['passenger-records-db', 'fare-payments-api', 'flight-manifest-exports']);
   const roles = new Set(['passenger-db-admin', 'passenger-db-reader', 'break-glass', 'payments-deployer', 'manifest-reader']);
   for (const id of PEOPLE) {
     const p = profile(id);
-    assert.match(p.email, /^(\[REDACTED\]|[a-z.]+@(contractor\.)?airguard\.example)$/, id);
+    assert.match(p.email, new RegExp(`^(\\[REDACTED\\]|[a-z.]+@(contractor\\.)?${AIRLINE.emailDomain.replace(/\./g, '\\.')})$`), id);
     assert.notEqual(p.department, 'Engineering');
     if (p.manager) assert.ok(PEOPLE.includes(p.manager), `${id}'s manager exists`);
     for (const g of grantsFor(id)) {
@@ -119,6 +121,7 @@ test('every preset prompt is understood by the mock responder (a renamed prompt 
       const flat = JSON.stringify(r);
       assert.doesNotMatch(flat, OTHER_BRANDS, p);
       for (const re of RETIRED) assert.doesNotMatch(flat, re, `${p} -> ${re}`);
+      assert.deepEqual(findRetiredNames(flat), [], p);
     }
   }
   for (const t of MOCK_TOOLS) assert.doesNotMatch(JSON.stringify(t), OTHER_BRANDS);
@@ -150,11 +153,13 @@ test('a person who is not seeded gets no grants and an Unassigned profile (nothi
 
 test('no shipped text names a retired identifier or another pack brand', () => {
   const SKIP = new Set(['node_modules', 'dist', '.git']);
+  // the vendored shared brand folder (pinned by its own test) lists the retired names on purpose; skipped by exact path only
+  const SKIP_PATHS = new Set([path.join(ROOT, 'server/src/brand')]);
   const files = [];
   const walk = (dir) => {
     for (const n of fs.readdirSync(dir)) {
-      if (SKIP.has(n)) continue;
       const f = path.join(dir, n);
+      if (SKIP.has(n) || SKIP_PATHS.has(f)) continue;
       if (fs.statSync(f).isDirectory()) walk(f);
       else if (/\.(js|jsx|mjs|md|json|yml|yaml|html|css|sh)$/.test(n) && n !== 'package-lock.json' && n !== 'airlineDefault.test.js') files.push(f);
     }
@@ -166,6 +171,7 @@ test('no shipped text names a retired identifier or another pack brand', () => {
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8');
     for (const re of [OTHER_BRANDS, ...RETIRED.slice(0, 6)]) if (re.test(text)) hits.push(`${path.relative(ROOT, f)}: ${re}`);
+    for (const name of findRetiredNames(text)) hits.push(`${path.relative(ROOT, f)}: ${name}`);
   }
   assert.deepEqual(hits, []);
 });

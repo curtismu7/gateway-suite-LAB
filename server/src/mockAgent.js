@@ -1,8 +1,9 @@
 // The deterministic mock scenario responder: the in-process "central agent" behind the Mock
-// A2A endpoint. The world is AirGuard Airlines, a fictional airline (the same people, resources and roles as
+// A2A endpoint. The world is the fictional airline of ./brand/airlineBrand.js (the same people, resources and roles as
 // the A2A lab). Access-review prompts return mock entitlement/grant data (MOCK-labelled);
 // attack prompts are answered with an AI Guard block; PII prompts come back with
 // [REDACTED] fields and the redaction notice. No LLM, no network.
+import { AIRLINE } from './brand/airlineBrand.js';
 const NOW = '2026-11-04T09:00:00Z';
 
 const GRANTS = {
@@ -51,7 +52,7 @@ export function profile(user) {
   return {
     id: user,
     name: user.split('.').map((p) => p[0].toUpperCase() + p.slice(1)).join(' '),
-    email: /walsh/i.test(user) ? REDACT : `${user}@${CONTRACTORS.has(user) ? 'contractor.' : ''}airguard.example`,
+    email: /walsh/i.test(user) ? REDACT : `${user}@${CONTRACTORS.has(user) ? 'contractor.' : ''}${AIRLINE.emailDomain}`,
     department: PEOPLE[user]?.department ?? 'Unassigned',
     employmentType: CONTRACTORS.has(user) ? 'contractor' : 'employee',
     status: OFFBOARDING.has(user) ? 'offboarding' : 'active',

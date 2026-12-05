@@ -1,13 +1,16 @@
 // Demo stories (rule 10): data with {{cast:<id>}} tokens across four vertical packs (rule 10 amended 2026-11-28:
-// finance, healthcare, retail, airlines). The default is airlines: AirGuard Airlines, a fictional airline.
+// finance, healthcare, retail, airlines). The default is airlines: the fictional airline named by the shared brand file
+// (./brand/airlineBrand.js, vendored unchanged from AI-DEMO-Standalone shared/brand; never type the airline name).
 // A token must resolve against the cast below; a test fails on any undefined token.
+import { AIRLINE } from './brand/airlineBrand.js';
+
 export const CAST = {
   analyst: { label: 'Sam the analyst', role: 'runs the access review' },
   concierge: { label: 'Vega the concierge agent', role: 'the Main Agent' },
   worker: { label: 'Iris the worker agent', role: 'the Worker Agent that calls tools' },
   guard: { label: 'the AI Guard', role: 'stops hostile prompts at the gateway' },
   auditor: { label: 'Noor the auditor', role: 'asks for the evidence trail' },
-  brand: { label: 'AirGuard Airlines', role: 'the fictional airline the default scenario is about' },
+  brand: { label: AIRLINE.name, role: 'the fictional airline the default scenario is about' },
 };
 
 export const VERTICALS = ['airlines', 'finance', 'healthcare', 'retail'];
@@ -17,7 +20,7 @@ export const verticalFrom = (id) => (VERTICALS.includes(id) ? id : DEFAULT_VERTI
 
 // What the page says about the default scenario; other verticals carry no brand of their own in this lab.
 export const SCENARIOS = {
-  airlines: { brand: 'AirGuard Airlines', summary: 'an access review at AirGuard Airlines, a fictional airline' },
+  airlines: { brand: AIRLINE.name, summary: `an access review at ${AIRLINE.name}, a fictional airline` },
 };
 
 export const STORIES = [
