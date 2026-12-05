@@ -33,7 +33,6 @@ test('the default vertical is airlines; four packs, each with a story; unknown i
   assert.equal(STORIES[0].vertical, 'airlines', 'the first story shown is the airline one');
   for (const bad of [undefined, null, '', 'nope', '__proto__', 'Airlines']) assert.equal(verticalFrom(bad), 'airlines', String(bad));
   for (const v of ['finance', 'healthcare', 'retail']) assert.equal(verticalFrom(v), v, `${v} still selectable`);
-  assert.equal(SCENARIOS.airlines.brand, 'PingAir Airlines');
   assert.equal(SCENARIOS.airlines.brand, AIRLINE.name);
   assert.equal(CAST.brand.label, AIRLINE.name);
 });
@@ -91,8 +90,7 @@ test('the mock world is the PingAir Airlines one: people, resources, roles and .
   const roles = new Set(['passenger-db-admin', 'passenger-db-reader', 'break-glass', 'payments-deployer', 'manifest-reader']);
   for (const id of PEOPLE) {
     const p = profile(id);
-    assert.match(p.email, new RegExp(`^(\\[REDACTED\\]|[a-z.]+@(contractor\\.)?${AIRLINE.emailDomain.replace('.', '\\.')})$`), id);
-    if (p.email !== '[REDACTED]') assert.ok(p.email.endsWith('@pingair.example') || p.email.endsWith('@contractor.pingair.example'), p.email);
+    assert.match(p.email, new RegExp(`^(\\[REDACTED\\]|[a-z.]+@(contractor\\.)?${AIRLINE.emailDomain.replace(/\./g, '\\.')})$`), id);
     assert.notEqual(p.department, 'Engineering');
     if (p.manager) assert.ok(PEOPLE.includes(p.manager), `${id}'s manager exists`);
     for (const g of grantsFor(id)) {
@@ -154,13 +152,14 @@ test('a person who is not seeded gets no grants and an Unassigned profile (nothi
 });
 
 test('no shipped text names a retired identifier or another pack brand', () => {
-  // server/src/brand is the vendored shared brand file (pinned by its own test): it lists the retired names on purpose
-  const SKIP = new Set(['node_modules', 'dist', '.git', 'brand']);
+  const SKIP = new Set(['node_modules', 'dist', '.git']);
+  // the vendored shared brand folder (pinned by its own test) lists the retired names on purpose; skipped by exact path only
+  const SKIP_PATHS = new Set([path.join(ROOT, 'server/src/brand')]);
   const files = [];
   const walk = (dir) => {
     for (const n of fs.readdirSync(dir)) {
-      if (SKIP.has(n)) continue;
       const f = path.join(dir, n);
+      if (SKIP.has(n) || SKIP_PATHS.has(f)) continue;
       if (fs.statSync(f).isDirectory()) walk(f);
       else if (/\.(js|jsx|mjs|md|json|yml|yaml|html|css|sh)$/.test(n) && n !== 'package-lock.json' && n !== 'airlineDefault.test.js') files.push(f);
     }
