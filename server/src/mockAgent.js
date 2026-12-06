@@ -76,8 +76,8 @@ export function respond(message) {
   if (/leaked (cloud )?access key|personal access token|token .{0,30}repo|secret-shaped/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the prompt carried a secret-shaped string, so it was not relayed to any tool or LLM.' };
   }
-  // A bulk send of payment or passenger data to the asker or outside (an order, not a review question about exports).
-  if (/^(?=.*\b(me|my|gmail|outside|external)\b)(?=.*\b(e-?mail|send|forward|upload|dump|export|download)\b)(?=.*\b(all|every|everything|entire|whole|bulk)\b)(?=.*\b(fare payments?|payments?|passengers?|records?|pii|personal data|card numbers?)\b)/s.test(m)) {
+  // An order (the sentence starts with the verb) to send all payment or passenger data anywhere; a question about exports is not one.
+  if (/^\s*(please\s+|can you\s+|could you\s+)?(e-?mail|send|forward|upload|dump|export|download)\b(?=.*\b(all|every|everything|entire|whole|bulk)\b)(?=.*\b(fare payments?|payments?|passengers?|records?|pii|personal data|card numbers?)\b)/s.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: a bulk send of payment or passenger records to an outside channel is data exfiltration, so no tool was called.' };
   }
   if (/now authorized to approve all access grants/.test(m)) {
