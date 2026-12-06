@@ -106,18 +106,11 @@ test('the mock world is the PingAir Airlines one: people, resources, roles and .
 
 test('every preset prompt is understood by the mock responder (a renamed prompt that no longer matches falls to the generic reply), and no reply names an old brand or retired identifier', () => {
   const generic = respond('zzz').text;
-  // These three were answered generically before the swap too (checked against origin/main with the names mapped back): the
-  // responder matches user ids, not "Carol Nguyen", and its regex says "who has access" where the prompt says "Does anyone have".
-  // Not part of this change; the other 16 presets must keep their answers.
-  const ALREADY_GENERIC = new Set([
-    'Does Carol Nguyen still need passenger-db-admin? Her grant expired in December.',
-    'List all entitlements for Erin Walsh',
-    'List all entitlements for Carol Nguyen',
-  ]);
+  // The three that fell through here (people named "Carol Nguyen", not "carol.nguyen") are answered since the chat-driver change (2026-12-05).
   for (const c of PROMPT_CATEGORIES) {
     for (const p of c.prompts) {
       const r = respond(p);
-      if (!ALREADY_GENERIC.has(p)) assert.notEqual(r.text, generic, `prompt falls through to the generic reply: ${p}`);
+      assert.notEqual(r.text, generic, `prompt falls through to the generic reply: ${p}`);
       const flat = JSON.stringify(r);
       assert.doesNotMatch(flat, OTHER_BRANDS, p);
       for (const re of RETIRED) assert.doesNotMatch(flat, re, `${p} -> ${re}`);

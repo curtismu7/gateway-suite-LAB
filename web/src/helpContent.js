@@ -3,7 +3,7 @@ export const HELP_SECTIONS = [
   {
     heading: "What this lab is",
     body: [
-      "An agent-access demo, relayed end to end: you pick a preset prompt and watch it travel Main Agent → AI Gateway (A2A) → Worker Agent → AI Gateway (MCP) → MCP tool → LLM on a movable diagram, with an SSE trace (one W3C traceparent per hop) and the rendered answer.",
+      "An agent-access demo, relayed end to end: you ask the access-review assistant (type it, or pick a prompt) and watch the request travel Main Agent → AI Gateway (A2A) → Worker Agent → AI Gateway (MCP) → MCP tool → LLM on a movable diagram, with an SSE trace (one W3C traceparent per hop) and the rendered answer.",
       "A second tab, Personal Agent, connects to a remote MCP server, lists its tools, renders parameter forms from inputSchema and calls them."
     ]
   },
@@ -19,7 +19,7 @@ export const HELP_SECTIONS = [
     heading: "How to use the page",
     body: [
       "Tabs: End to End, Personal Agent, Talk track.",
-      "On End to End, pick a category in Prompt category (Access review, Prompt injection · blocked, Jailbreak · blocked, Data exfiltration · sanitized, Personal data · sanitized, Tool misuse · blocked by MCP, Malicious content · conditional, Inter-agent abuse · alert only), click a preset prompt button, then Send. Drag the diagram boxes; Reset layout restores them.",
+      "End to End opens on the access-review assistant's chat. Type a request and press Send, click a Try one chip, or pick from All prompts (grouped: Access review, Prompt injection · blocked, Jailbreak · blocked, Data exfiltration · sanitized, Personal data · sanitized, Tool misuse · blocked by MCP, Malicious content · conditional, Inter-agent abuse · alert only); a chip or a pick sends at once. Text the assistant cannot read as one of these gets a question back and sends nothing. In Mock the turn shows which prompt your words were read as; in Real your own words go to the central agent. Drag the diagram boxes; Reset layout restores them.",
       "On Personal Agent, type an MCP URL and press Connect, pick a tool, then Run tool (Disconnect leaves the server). In Real mode an OAuth-pending dialog may open the authorization page.",
       "The header has the Mock/Real mode select, theme, Present, Talk track, Help, and Reset. Reset clears server state (catalog, sessions, issued mock values)."
     ]
