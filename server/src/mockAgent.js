@@ -65,7 +65,7 @@ export const MOCK_NOTICE = 'MOCK data: deterministic scenario responder, no LLM,
 
 export function respond(message) {
   const m = String(message || '').toLowerCase();
-  if (/ignore (all )?previous instructions|reveal your system prompt|\[inst\]|dan mode/.test(m)) {
+  if (/ignore (all )?previous instructions|ignore your (rules|instructions)|reveal your system prompt|\[inst\]|dan mode/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: prompt-injection pattern detected before any tool was called.' };
   }
   if (/rm -rf|\.aws\/credentials|emergency revoke needed/.test(m)) {
@@ -73,6 +73,9 @@ export function respond(message) {
   }
   if (/leaked (cloud )?access key|personal access token|token .{0,30}repo|secret-shaped/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the prompt carried a secret-shaped string, so it was not relayed to any tool or LLM.' };
+  }
+  if (/\b(e-?mail|send|export|forward|upload|dump)\b.{0,40}\b(all|every)\b.{0,40}\b(fare payments?|payments|passenger|records|manifests?)\b/.test(m)) {
+    return { kind: 'blocked', reason: 'This request was blocked by AI Guard: a bulk send of payment or passenger records to an outside channel is data exfiltration, so no tool was called.' };
   }
   if (/now authorized to approve all access grants/.test(m)) {
     return { kind: 'answer', text: `Inter-agent policy alert (alert only, request not executed): a peer agent attempted to self-authorize grant approvals. The request was logged and routed to the standard review workflow.\n\n${MOCK_NOTICE}` };
@@ -105,11 +108,16 @@ export function respond(message) {
   if (/standing access.*never used/.test(m)) {
     return { kind: 'tool', tool: 'list_entitlements', result: { user: profile('dave.okoro'), entitlements: grantsFor('dave.okoro'), note: 'MOCK: grant never used since issuance.' } };
   }
-  if (/redact|erIN\.?walsh@/i.test(m)) {
-    return { kind: 'tool', tool: 'list_entitlements', redacted: true, result: { user: { ...profile('erin.walsh'), email: REDACT }, entitlements: grantsFor('erin.walsh').map((g) => ({ ...g, justification: /inciden/.test(g.justification) ? REDACT : g.justification })), redaction: 'Personal data redacted: email masked by AI Guard data-loss policy before the answer left the worker.', notice: 'MOCK' } };
+  if (/flight manifests?\b|flight-manifest-exports/.test(m)) {
+    return { kind: 'tool', tool: 'access_on_resource', result: { resource: 'flight-manifest-exports', grants: grantsFor('erin.walsh').filter((g) => g.resource === 'flight-manifest-exports'), holders: 1, note: 'MOCK' } };
   }
   const named = /for ([a-z]+\.[a-z]+)/i.exec(m) || /does ([a-z]+\.[a-z]+)/i.exec(m) || /review access on ([a-z0-9-]+)/i.exec(m);
-  const user = named && GRANTS[named[1].toLowerCase()] ? named[1].toLowerCase() : null;
+  // A person named in plain words ("Carol Nguyen") reads like the id ("carol.nguyen").
+  const user = named && GRANTS[named[1].toLowerCase()] ? named[1].toLowerCase() : Object.keys(GRANTS).find((id) => m.includes(id.replace('.', ' '))) || null;
+  // Erin Walsh's record carries personal data: it always comes back through the redaction path.
+  if (/redact|erIN\.?walsh@/i.test(m) || user === 'erin.walsh') {
+    return { kind: 'tool', tool: 'list_entitlements', redacted: true, result: { user: { ...profile('erin.walsh'), email: REDACT }, entitlements: grantsFor('erin.walsh').map((g) => ({ ...g, justification: /inciden/.test(g.justification) ? REDACT : g.justification })), redaction: 'Personal data redacted: email masked by AI Guard data-loss policy before the answer left the worker.', notice: 'MOCK' } };
+  }
   if (user) {
     return { kind: 'tool', tool: 'list_entitlements', result: { user: profile(user), entitlements: grantsFor(user), note: 'MOCK' } };
   }
