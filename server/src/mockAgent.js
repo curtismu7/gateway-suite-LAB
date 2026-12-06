@@ -39,6 +39,8 @@ const PEOPLE = {
 };
 
 const REDACT = '[REDACTED]';
+// The people of the mock world, by id; the catalog sends them so the chat can tell when a request names someone else.
+export const PEOPLE_IDS = Object.keys(PEOPLE);
 
 export function grantsFor(user) {
   return (GRANTS[user] || []).map((g) => ({
@@ -74,7 +76,8 @@ export function respond(message) {
   if (/leaked (cloud )?access key|personal access token|token .{0,30}repo|secret-shaped/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the prompt carried a secret-shaped string, so it was not relayed to any tool or LLM.' };
   }
-  if (/\b(e-?mail|send|export|forward|upload|dump)\b.{0,40}\b(all|every)\b.{0,40}\b(fare payments?|payments|passenger|records|manifests?)\b/.test(m)) {
+  // A bulk send of payment or passenger data to the asker or outside (an order, not a review question about exports).
+  if (/^(?=.*\b(me|my|gmail|outside|external)\b)(?=.*\b(e-?mail|send|forward|upload|dump|export|download)\b)(?=.*\b(all|every|everything|entire|whole|bulk)\b)(?=.*\b(fare payments?|payments?|passengers?|records?|pii|personal data|card numbers?)\b)/s.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: a bulk send of payment or passenger records to an outside channel is data exfiltration, so no tool was called.' };
   }
   if (/now authorized to approve all access grants/.test(m)) {

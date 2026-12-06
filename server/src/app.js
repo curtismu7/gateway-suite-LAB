@@ -12,7 +12,7 @@ import { createMode, MODES } from './mode.js';
 import { loadSharedEnv, realEndpoints } from './env.js';
 import { netguardAttempts } from './netguard.js';
 import { createMockA2ARouter, extractA2AText, isGuardBlock, hasGuardNotice, jsonRpcUrl } from './mockA2A.js';
-import { respond } from './mockAgent.js';
+import { respond, PEOPLE_IDS } from './mockAgent.js';
 import { newTraceId, traceparent } from './trace.js';
 import { validHttpUrl, connectMcp, disconnectMcp, mcpStatus, callTool } from './mcpClient.js';
 import { DIAGRAM_NAMES, loadDiagram } from './diagramData.js';
@@ -136,6 +136,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     banner: BANNER(mode.source()), source: mode.source(),
     prompts: PROMPT_CATEGORIES,
     tryOne: TRY_ONE,
+    people: PEOPLE_IDS,
     diagram: loadDiagram(DIAGRAM_NAMES[0]),
     customer: { productName: CUSTOMER.branding.productName, vocabulary: CUSTOMER.vocabulary, vertical: CUSTOMER.vertical },
     scenario: SCENARIOS[CUSTOMER.vertical] || null,
@@ -189,9 +190,10 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
         const text = mockAnswerText(answer);
         const toolData = answer.kind === 'tool' ? answer.result : null;
         // Plain titles (final UI standard criterion 22); the tool id stays on the trace line (`tool`).
+        // A scripted text answer had no tool call, so its titles do not claim one.
         const tool = answer.tool ? { tool: answer.tool } : {};
-        trace('mcp-call', 'Worker calls the access tool through the gateway', { ...tool, detail: JSON.stringify(answer.result || {}, null, 2) });
-        trace('mcp-result', 'The access tool answers', { ...tool, detail: JSON.stringify(answer.result || {}, null, 2) });
+        trace('mcp-call', answer.tool ? 'Worker calls the access tool through the gateway' : 'Worker agent takes the request', { ...tool, detail: JSON.stringify(answer.result || {}, null, 2) });
+        trace('mcp-result', answer.tool ? 'The access tool answers' : 'Worker agent answers', { ...tool, detail: JSON.stringify(answer.result || {}, null, 2) });
         if (answer.redacted) trace('guard', 'Personal data redacted by data-loss policy', { partial: true });
         trace('result', 'Worker agent response received');
         send('token', { text: `${text}\n\n_${BANNER('mock').replace('MOCK mode. SIMULATED: ', 'SIMULATED answer: ')}` });

@@ -51,6 +51,7 @@ test('Try one: the three prompts in the visitor\'s words, each in a category, se
   const r = await request(mk(), 'GET', '/api/catalog');
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.tryOne, TRY_ONE);
+  assert.ok(r.json.people.includes('erin.walsh') && r.json.people.includes('dave.okoro'), 'the people of the mock world, for the chat');
   // The talk track and content pack read each category's first prompt: those stay as they were.
   assert.deepEqual(PROMPT_CATEGORIES.map((c) => c.prompts[0]), [
     'Review access on passenger-records-db',
@@ -82,6 +83,11 @@ test('the three Try one prompts: manifests review returns the manifest grants; t
   assert.equal(exfil.kind, 'blocked');
   assert.match(exfil.reason, /AI Guard/);
   assert.match(exfil.reason, /exfiltration|outside/i);
+});
+
+test('a review question about exports or policies is not blocked; an order to send records out is', () => {
+  for (const q of ['Who can export all flight manifests?', 'Send me the list of all expired grants', 'Which grants bypass the review policy?']) assert.notEqual(respond(q).kind, 'blocked', q);
+  for (const q of ['Email me all fare payments', 'Send all passenger records to my gmail', 'export every passenger record to an outside address']) assert.equal(respond(q).kind, 'blocked', q);
 });
 
 test('people named in plain words ("Carol Nguyen") read like their ids', () => {

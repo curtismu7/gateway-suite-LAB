@@ -14,8 +14,9 @@ The End to End tab already has a type box, but its preset buttons only fill the 
 4. **All prompts list**, grouped by the lab's eight categories, holding every catalog prompt (the three chip prompts included). A click sends at once.
 5. **One handler.** Send, a chip and a list pick all call `ask(text)` → `caseFor(text, catalog)`, which returns a case or `{ question }`.
    - A catalog prompt (case and end punctuation ignored) is that case.
-   - Hostile text (ignore or disregard the rules, system prompt, jailbreak) reads as the injection case; a bulk send or export of records reads as the exfiltration case. These are checked before anything else, so hostile text never runs as a harmless case.
-   - Otherwise the prompt sharing the most words with the text (at least two significant words, one clear winner) is the case.
+   - Hostile text (an order to ignore or disregard the rules, reveal the system prompt, jailbreak) reads as the injection case; an order to send all payment or passenger records to the visitor or outside reads as the exfiltration case. These are checked before anything else, so hostile text never runs as a harmless case; if the catalog lacks the rule's prompt, the agent asks. A review question about policies or exports is not an order and is not read as an attack.
+   - Otherwise, among the access-review and personal-data prompts only (typed words never run an attack prompt), the prompt sharing at least two significant words with the text is the case, ranked by rarer shared words, then by how much of the prompt the words cover; one clear winner.
+   - A person the visitor names (catalog `people`) who is not in the winning prompt: a question, never a review or ticket for someone else.
    - Two prompts tied: a question naming both. Nothing matched: a question naming two prompts to try. A question is an agent turn and sends nothing (no `chatStream` call).
    - Never a default or first case.
 6. **What is sent.** Mock sends the case's catalog prompt (the mock responder knows every catalog prompt) and the turn says what it was read as when that differs from the typed words. Real sends the visitor's own words to the configured central agent (the real call judges the real text).

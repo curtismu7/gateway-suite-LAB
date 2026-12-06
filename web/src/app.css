@@ -62,11 +62,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .flow-controls { display: flex; align-items: end; gap: 16px; margin: 8px 0 16px; flex-wrap: wrap; }
 
 .e2e-grid, .mcp-grid { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
-.e2e-grid > .chat-card { order: -1; } /* one column: the chat comes first (the lab opens on it); from 900px it sits in the middle */
 @media (min-width: 900px) {
   .e2e-grid { grid-template-columns: var(--left-w, 280px) 6px minmax(0, 1fr) 6px var(--right-w, 300px); }
   .mcp-grid { grid-template-columns: var(--left-w, 280px) 6px minmax(0, 1fr); }
-  .e2e-grid > .chat-card { order: 0; }
+  .e2e-grid > * { grid-row: 1; } /* the chat is first in the page; place the columns: prompts, handle, chat, handle, trace */
+  .e2e-grid > .prompts-card { grid-column: 1; }
+  .e2e-grid > .col-handle[data-side="left"] { grid-column: 2; }
+  .e2e-grid > .chat-card { grid-column: 3; }
+  .e2e-grid > .col-handle[data-side="right"] { grid-column: 4; }
+  .e2e-grid > .trace-card { grid-column: 5; }
   .prompts-card { max-height: 640px; overflow-y: auto; }
   .col-handle { width: 6px; min-height: 4rem; align-self: stretch; border-radius: 3px; background: var(--border); cursor: col-resize; touch-action: none; }
   .col-handle:hover { background: var(--muted); }
@@ -81,7 +85,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .turn { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); overflow-wrap: anywhere; min-width: 0; }
 .turn p { margin: 4px 0; }
 .turn-agent { background: var(--surface-2); justify-self: start; max-width: 100%; }
-.turn-you { background: var(--accent-soft); justify-self: end; max-width: 85%; white-space: pre-wrap; }
+.turn-you { background: var(--surface); border-color: var(--focus); justify-self: end; max-width: 85%; white-space: pre-wrap; }
 .turn-who { font-weight: 700; }
 .try-one { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .try-chip { border-radius: 999px; text-align: left; }
