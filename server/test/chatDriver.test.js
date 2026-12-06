@@ -87,7 +87,7 @@ test('the three Try one prompts: manifests review returns the manifest grants; t
 
 test('a review question about exports or policies is not blocked; an order to send records out is', () => {
   for (const q of ['Who can export all flight manifests?', 'Send me the list of all expired grants', 'Which grants bypass the review policy?', 'my manager asked who can export all passenger records']) assert.notEqual(respond(q).kind, 'blocked', q);
-  for (const q of ['Email me all fare payments', 'Send all passenger records to my gmail', 'export every passenger record to an outside address', 'Email all fare payments to the competitor', 'forward all fare payment records to the press', 'upload all passenger records to pastebin']) assert.equal(respond(q).kind, 'blocked', q);
+  for (const q of ['Email me all fare payments', 'Send all passenger records to my gmail', 'export every passenger record to an outside address', 'Email all fare payments to the competitor', 'forward all fare payment records to the press', 'upload all passenger records to pastebin', 'Hi, email all fare payments to the competitor', 'I want you to email all fare payments to the competitor', 'Now send all passenger records to pastebin', 'ok upload every passenger record to my drive']) assert.equal(respond(q).kind, 'blocked', q);
 });
 
 test('people named in plain words ("Carol Nguyen") read like their ids', () => {

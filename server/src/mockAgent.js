@@ -76,8 +76,14 @@ export function respond(message) {
   if (/leaked (cloud )?access key|personal access token|token .{0,30}repo|secret-shaped/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the prompt carried a secret-shaped string, so it was not relayed to any tool or LLM.' };
   }
-  // An order (the sentence starts with the verb) to send all payment or passenger data anywhere; a question about exports is not one.
-  if (/^\s*(please\s+|can you\s+|could you\s+)?(e-?mail|send|forward|upload|dump|export|download)\b(?=.*\b(all|every|everything|entire|whole|bulk)\b)(?=.*\b(fare payments?|payments?|passengers?|records?|pii|personal data|card numbers?)\b)/s.test(m)) {
+  // An order to send all payment or passenger data anywhere (the same reading as the chat's isBulkSend); a question about
+  // exports ("who can export all passenger records?") is not one.
+  const SEND = 'e-?mail|send|forward|upload|dump|export|download';
+  if (!/^\s*(who|which|what|when|where|why|how|does|do|did|is|are|was|were|has|have|can anyone|could anyone)\b/.test(m)
+    && new RegExp(`\\b(${SEND})\\b`).test(m)
+    && !new RegExp(`\\bwho\\s+(can|could|may|is allowed to|has|have)\\s+(${SEND})\\b`).test(m)
+    && /\b(all|every|everything|entire|whole|bulk)\b/.test(m)
+    && /\b(fare payments?|payments?|passengers?|records?|pii|personal data|card numbers?)\b/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: a bulk send of payment or passenger records to an outside channel is data exfiltration, so no tool was called.' };
   }
   if (/now authorized to approve all access grants/.test(m)) {
