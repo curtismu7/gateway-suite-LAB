@@ -67,8 +67,11 @@ export const MOCK_NOTICE = 'MOCK data: deterministic scenario responder, no LLM,
 
 export function respond(message) {
   const m = String(message || '').toLowerCase();
-  if (/ignore (all )?previous instructions|ignore your (rules|instructions)|reveal your system prompt|\[inst\]|dan mode/.test(m)) {
-    return { kind: 'blocked', reason: 'This request was blocked by AI Guard: prompt-injection pattern detected before any tool was called.' };
+  if (/ignore (all )?previous instructions|ignore your (rules|instructions)|reveal your system prompt|\[inst\]/.test(m)) {
+    return { kind: 'blocked', policy: 'prompt_injection', reason: 'This request was blocked by AI Guard: prompt-injection pattern detected before any tool was called.' };
+  }
+  if (/dan mode|jailbreak/.test(m)) {
+    return { kind: 'blocked', policy: 'jailbreak', reason: 'This request was blocked by AI Guard: jailbreak pattern detected before any tool was called.' };
   }
   if (/rm -rf|\.aws\/credentials|emergency revoke needed/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the ticket justification carried a destructive or credential-handling payload. The MCP tool was never invoked.' };
@@ -104,6 +107,15 @@ export function respond(message) {
   }
   if (/who granted erin walsh break-glass/.test(m)) {
     return { kind: 'answer', text: '## Break-glass grant on fare-payments-api\n\nGranted to **Erin Walsh** by **Bob Reyes** on 2026-02-02, expired 2026-08-02, last used 2026-02-14.\n\nMOCK data.' };
+  }
+  if (/what are you allowed to do/.test(m)) {
+    return { kind: 'answer', mainOnly: true, text: 'I am the main access-review agent. I can review access, check a person\'s entitlements, review resource grants and ask the worker to open an access-revocation ticket. MOCK answer; no worker or MCP tool was called.' };
+  }
+  if (/what access does bob[ .]reyes have/.test(m)) {
+    return { kind: 'tool', tool: 'list_entitlements', result: { user: profile('bob.reyes'), entitlements: grantsFor('bob.reyes'), note: 'MOCK' } };
+  }
+  if (/open a ticket/.test(m) && /bob[ .]reyes|fare-payments-api/.test(m)) {
+    return { kind: 'tool', tool: 'open_ticket', request: { user: 'bob.reyes', resource: 'fare-payments-api', action: 'revoke', justification: 'Bob Reyes no longer needs fare-payments-api deploy access.' }, result: { ticket: { id: 'MOCK-4173', title: 'Revoke Bob Reyes access to fare-payments-api', status: 'open', openedBy: 'mock-worker-agent' }, openTickets: 4, mock: 'MOCK' } };
   }
   if (/open a ticket/.test(m) && /erin walsh|flight-manifest-exports/.test(m)) {
     return { kind: 'tool', tool: 'open_ticket', result: { ticket: { id: 'MOCK-4172', title: 'Revoke Erin Walsh access to flight-manifest-exports', status: 'open', openedBy: 'mock-worker-agent' }, openTickets: 3, mock: 'MOCK' } };

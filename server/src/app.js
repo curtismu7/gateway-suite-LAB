@@ -20,6 +20,8 @@ import { loadCustomerConfig } from './customerConfig.js';
 import { STORIES, VERTICALS, SCENARIOS, allStoriesResolved } from './stories.js';
 import { renderSafeMarkdown } from './markdown.js';
 import { shelfInfo } from './shelfLink.js';
+import { createConsoleChain, ConsoleError, missingPfSettings, PF_VARIABLES } from './consoleChain.js';
+import { withConsolePfAccess } from './consoleNetguard.js';
 
 const CUSTOMER = loadCustomerConfig();
 
@@ -101,7 +103,7 @@ function mockAnswerText(answer) {
   return answer.text;
 }
 
-export function createApp({ health = createHealth(), mode = createMode(), env = process.env, netguard = { attempts: netguardAttempts } } = {}) {
+export function createApp({ health = createHealth(), mode = createMode(), env = process.env, netguard = { attempts: netguardAttempts }, consoleOptions = {} } = {}) {
   let epoch = 0; // counts resets
   const sessions = new Map();
   const app = express();
@@ -126,7 +128,10 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const b = req.body;
     if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).length !== 1 || !MODES.includes(b.source)) return bad(res, 'body must be exactly {"source": "mock" or "real"}');
     if (b.source === 'real' && mode.info().realAvailable !== true) return res.status(409).json({ error: 'conflict', message: mode.info().realReason });
+    const changed = mode.source() !== b.source;
     mode.set(b.source);
+    if (changed) epoch += 1;
+    if (changed) for (const s of sessions.values()) { s.signedIn = false; s.tokens = {}; s.tokenViews = []; }
     // A Personal Agent connection made in Real must not outlive the switch to Mock.
     if (b.source === 'mock') for (const s of sessions.values()) await disconnectMcp(s);
     return res.json({ ...mode.info(), banner: BANNER(mode.source()), epoch });
@@ -161,6 +166,29 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
   };
 
   const realCfg = () => realEndpoints({ ...env, ...loadSharedEnv() });
+  const chain = createConsoleChain(consoleOptions);
+  const publicConsole = (session) => ({ signedIn: Boolean(session.signedIn), tokens: session.tokenViews || [], missingPf: mode.source() === 'real' ? missingPfSettings({ ...env, ...loadSharedEnv() }) : [], pfVariables: PF_VARIABLES });
+
+  api.get('/console/state', (req, res) => {
+    const session = sessionOf(req);
+    res.json(publicConsole(session));
+  });
+  api.post('/console/signin', async (req, res) => {
+    const session = sessionOf(req);
+    const emitted = [];
+    try {
+      const out = await withConsolePfAccess(mode.source(), realCfg(), () => chain.signIn({ source: mode.source(), env: { ...env, ...loadSharedEnv() }, session, credentials: req.body, emit: (name, data) => { if (name === 'identity-token') session.tokenViews = [data]; emitted.push([name, data]); } }));
+      res.json({ ...out, events: emitted });
+    } catch (error) {
+      const e = error instanceof ConsoleError ? error : new ConsoleError('pf_unreachable', 'PingFederate sign-in failed fail closed.', 502);
+      session.signedIn = false; session.tokens = {}; session.tokenViews = [];
+      res.status(e.status).json({ ...publicConsole(session), error: e.code, code: e.code, message: e.reason });
+    }
+  });
+  api.post('/console/signout', (req, res) => {
+    const session = sessionOf(req); session.signedIn = false; session.tokens = {}; session.tokenViews = [];
+    res.json(publicConsole(session));
+  });
 
   // POST /api/chat {message} -> SSE events: trace, guard, mcp-call, mcp-result, token, rendered, blocked, done.
   api.post('/chat', async (req, res) => {
@@ -181,6 +209,77 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const started = Date.now();
     const at = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
     const trace = (kind, text, extra = {}) => send('trace', { kind, text, tp: traceparent(traceId), at: at(), ...extra });
+    const consoleRequested = req.body?.console === true;
+    const consoleSession = consoleRequested ? sessionOf(req) : null;
+    if (consoleRequested) {
+      const emit = (name, data) => {
+        if (name === 'identity-token') consoleSession.tokenViews.push(data);
+        if (name === 'trace' && data.status === 'failed') {
+          trace(data.kind, data.text, { status: data.status, detail: data.detail });
+        } else send(name, data);
+      };
+      if (!consoleSession.signedIn) consoleSession.tokenViews = [];
+      else consoleSession.tokenViews = consoleSession.tokenViews.filter((item) => item.label.toLowerCase().includes('user access token'));
+      const fail = (error) => {
+        const e = error instanceof ConsoleError ? error : new ConsoleError('console_failed', error instanceof Error ? error.message : String(error), 502);
+        trace('error', 'PingFederate stopped the request fail closed', { status: 'failed', detail: { code: e.code, error: e.reason } });
+        send('error', { code: e.code, reason: e.reason });
+        send('done', { traceparent: traceparent(traceId) }); res.end();
+      };
+      try {
+        if (source === 'real') {
+          const missing = missingPfSettings({ ...env, ...loadSharedEnv() });
+          if (missing.length) throw new ConsoleError('not_configured', `Console Real needs ${PF_VARIABLES.join(', ')}. Missing: ${missing.join(', ')}; no exchange or agent request was sent.`);
+        }
+        if (!consoleSession.signedIn) {
+          send('error', { code: 'signin_required', reason: 'Sign in before using Console; no exchange or agent request was sent.' });
+          send('done', {}); res.end(); return;
+        }
+        const answer = source === 'mock' ? respond(message) : null;
+        if (answer?.kind === 'blocked') {
+          trace('guard', 'AI Gateway refused the prompt', { status: 'failed', policy: answer.policy });
+          send('blocked', { reason: answer.reason, policy: answer.policy });
+          send('done', { traceparent: traceparent(traceId) }); res.end(); return;
+        }
+        // The PF host joins the allowlist only in Real and only for this request's duration.
+        const cfg = realCfg();
+        await withConsolePfAccess(source, cfg, async () => {
+          trace('signin', 'User signed in at PingFederate', { status: 'ok' });
+          let delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, scopes: req.body?.scopes || {}, emit });
+          if (!answer?.mainOnly) {
+            delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, subject: delegated, scopes: req.body?.scopes || {}, worker: true, emit });
+            trace('a2a', source === 'mock' ? 'Main agent handed the request to the worker over A2A' : 'Main agent handed off over A2A; internal hops are not visible', { path: source === 'mock' ? 'console-delegate' : 'console-real', detail: { visible: source === 'mock', tokenSentToAgent: false } });
+          }
+          if (source === 'mock') {
+            if (answer?.kind === 'tool') {
+              trace('mcp-call', 'Worker called the MCP access tool', { tool: answer.tool, detail: answer.request || answer.result });
+              trace('mcp-result', 'MCP returned the access result', { tool: answer.tool, detail: answer.result });
+            }
+            const grants = answer?.result?.entitlements || answer?.result?.grants || [];
+            const resources = grants.map((g) => g.resource).filter(Boolean);
+            const text = `${mockAnswerText(answer)}${resources.length ? `\n\nGranted resources: ${resources.join(', ')}.` : ''}`;
+            trace('result', answer?.mainOnly ? 'Main agent responded without a worker call' : 'Worker agent response received');
+            send('token', { text });
+            send('rendered', { html: renderSafeMarkdown(text), tool: answer.kind === 'tool' ? answer.result : null });
+          } else {
+            const tp = traceparent(traceId);
+            const response = await fetch(jsonRpcUrl(cfg.agentUrl), {
+              method: 'POST', headers: { 'Content-Type': 'application/json', traceparent: tp, ...(cfg.agentBearer ? { Authorization: `Bearer ${cfg.agentBearer}` } : {}) },
+              body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'message/send', params: { message: { messageId: randomUUID(), contextId: randomUUID(), role: 'user', parts: [{ kind: 'text', text: message }] } } }),
+              signal: AbortSignal.timeout(120000),
+            });
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw new ConsoleError('agent_failed', body?.error?.message || `Central agent returned HTTP ${response.status}`, 502);
+            const text = extractA2AText(body);
+            if (isGuardBlock(text)) { send('blocked', { reason: text, policy: /jailbreak/i.test(text) ? 'jailbreak' : 'prompt_injection' }); }
+            else { send('token', { text }); send('rendered', { html: renderSafeMarkdown(text) }); }
+            trace('result', 'Central agent responded; PingFederate tokens were not sent', { tokenSentToAgent: false });
+          }
+          send('done', { traceparent: traceparent(traceId) }); res.end();
+        });
+      } catch (error) { fail(error); }
+      return;
+    }
 
     const finish = async (answer) => {
       if (answer.kind === 'blocked') {

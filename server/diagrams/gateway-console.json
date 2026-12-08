@@ -1,0 +1,49 @@
+{
+  "schema": "diagram-studio/1",
+  "id": "gateway-console",
+  "title": "Console: a user, two agents, and the delegated identity chain",
+  "lede": "PingFederate issues the user and actor tokens. Each agent receives its delegated token; no PingFederate token is sent to the central agent in Real mode.",
+  "groups": {
+    "user": { "label": "Visitor", "color": "blue" },
+    "portal": { "label": "Portal", "color": "blue" },
+    "idp": { "label": "Identity provider", "color": "red" },
+    "agent": { "label": "Agents and tools", "color": "grey" },
+    "gateway": { "label": "AI Gateways", "color": "red" },
+    "tool": { "label": "Downstream services", "color": "dark" }
+  },
+  "nodes": [
+    { "id": "user", "group": "user", "label": "User", "sub": ["signed-in person"], "x": 0, "y": 0 },
+    { "id": "portal", "group": "portal", "label": "Portal", "sub": ["pi.flow sign-in"], "x": 1, "y": 0 },
+    { "id": "idp", "group": "idp", "label": "PingFederate", "sub": ["user + actor tokens", "RFC 8693 exchanges"], "x": 2, "y": 0 },
+    { "id": "main", "group": "agent", "label": "Main Agent", "sub": ["answers directly", "or delegates"], "x": 3, "y": 0 },
+    { "id": "gw-main", "group": "gateway", "label": "Main AI Gateway", "sub": ["prompt policy"], "x": 3, "y": 1 },
+    { "id": "llm-main", "group": "tool", "label": "Main LLM", "sub": [], "x": 3, "y": 2 },
+    { "id": "gw-a2a", "group": "gateway", "label": "A2A Gateway", "sub": ["delegation policy"], "x": 4, "y": 0 },
+    { "id": "worker", "group": "agent", "label": "Worker Agent", "sub": ["nested act chain"], "x": 5, "y": 0 },
+    { "id": "gw-worker", "group": "gateway", "label": "Worker AI Gateway", "sub": ["tool policy"], "x": 5, "y": 1 },
+    { "id": "llm-worker", "group": "tool", "label": "Worker LLM", "sub": [], "x": 5, "y": 2 },
+    { "id": "gw-mcp", "group": "gateway", "label": "MCP Gateway", "sub": ["tool authorization"], "x": 6, "y": 0 },
+    { "id": "mcp", "group": "tool", "label": "MCP access tool", "sub": ["entitlements + tickets"], "x": 7, "y": 0 }
+  ],
+  "edges": [
+    { "id": "user-portal", "from": "user", "to": "portal", "label": "sign in" },
+    { "id": "portal-idp", "from": "portal", "to": "idp", "label": "pi.flow" },
+    { "id": "idp-main", "from": "idp", "to": "main", "label": "exchange 1" },
+    { "id": "main-gwm", "from": "main", "to": "gw-main", "label": "model request" },
+    { "id": "gwm-llmm", "from": "gw-main", "to": "llm-main", "label": "approved model call" },
+    { "id": "main-a2a", "from": "main", "to": "gw-a2a", "label": "A2A handoff" },
+    { "id": "a2a-worker", "from": "gw-a2a", "to": "worker", "label": "delegated request" },
+    { "id": "idp-worker", "from": "idp", "to": "worker", "label": "exchange 2" },
+    { "id": "worker-gwm", "from": "worker", "to": "gw-mcp", "label": "MCP request" },
+    { "id": "gwm-mcp", "from": "gw-mcp", "to": "mcp", "label": "approved tool call" },
+    { "id": "worker-gww", "from": "worker", "to": "gw-worker", "label": "model request" },
+    { "id": "gww-llmw", "from": "gw-worker", "to": "llm-worker", "label": "approved model call" }
+  ],
+  "paths": [
+    { "id": "console-main", "label": "Main agent and exchange 1", "hops": ["user", "portal", "idp", "main", "gw-main", "llm-main"] },
+    { "id": "console-worker", "label": "Worker and exchange 2", "hops": ["idp", "worker"] },
+    { "id": "console-delegate", "label": "A2A delegation", "hops": ["main", "gw-a2a", "worker"] },
+    { "id": "console-mcp", "label": "MCP tool call", "hops": ["worker", "gw-mcp", "mcp"] },
+    { "id": "console-blocked", "label": "Prompt refused", "hops": ["main", "gw-main"] }
+  ]
+}

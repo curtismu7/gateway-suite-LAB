@@ -14,11 +14,11 @@ export function allowedOutboundHosts(list = []) {
   return new Set((list || []).filter(Boolean).map((h) => String(h).toLowerCase()));
 }
 
-// (Re)install the guard with the given extra host allowlist. Installing over an existing guard
-// with the same allowlist is a no-op; with a different one it rewrites the fetch guard only.
+// Install the process guard once. Its live Set is changed only by an explicit scoped exception.
+// A second install preserves the same live-set alias used by the delayed-Classic-request guard.
 export function installNetguard(allow = []) {
   const allowSet = allowedOutboundHosts(allow);
-  if (active) { active.allow = allowSet; return active; }
+  if (active) return active;
   const attempts = [];
   const real = {
     connect: net.Socket.prototype.connect, lookup: dns.lookup, fetch: globalThis.fetch, send: dgram.Socket.prototype.send, udpConnect: dgram.Socket.prototype.connect,
