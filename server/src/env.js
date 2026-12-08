@@ -38,6 +38,7 @@ export function realEndpoints(env = process.env) {
   return {
     agentUrl, agentBearer, traceUrl,
     hostnames: [...new Set([hostOf(agentUrl), hostOf(traceUrl)].filter(Boolean))],
+    pfHostname: hostOf(e.GWS_PF_ISSUER || ''),
     configured: Boolean(agentUrl),
   };
 }

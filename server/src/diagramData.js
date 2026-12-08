@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../diagrams');
 export const DIAGRAM_NAMES = fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
+// Classic's catalog contract predates Console: keep its original default even when other diagrams are installed.
+export const DEFAULT_DIAGRAM_NAME = 'gateway-e2e';
 
 export function loadDiagram(name) {
   if (!DIAGRAM_NAMES.includes(name)) throw new Error(`unknown diagram ${name}`);

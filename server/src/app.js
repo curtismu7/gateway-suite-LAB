@@ -15,11 +15,13 @@ import { createMockA2ARouter, extractA2AText, isGuardBlock, hasGuardNotice, json
 import { respond, PEOPLE_IDS } from './mockAgent.js';
 import { newTraceId, traceparent } from './trace.js';
 import { validHttpUrl, connectMcp, disconnectMcp, mcpStatus, callTool } from './mcpClient.js';
-import { DIAGRAM_NAMES, loadDiagram } from './diagramData.js';
+import { DIAGRAM_NAMES, DEFAULT_DIAGRAM_NAME, loadDiagram } from './diagramData.js';
 import { loadCustomerConfig } from './customerConfig.js';
 import { STORIES, VERTICALS, SCENARIOS, allStoriesResolved } from './stories.js';
 import { renderSafeMarkdown } from './markdown.js';
 import { shelfInfo } from './shelfLink.js';
+import { createConsoleChain, ConsoleError, missingPfSettings, PF_VARIABLES } from './consoleChain.js';
+import { withConsolePfAccess } from './consoleNetguard.js';
 
 const CUSTOMER = loadCustomerConfig();
 
@@ -101,7 +103,7 @@ function mockAnswerText(answer) {
   return answer.text;
 }
 
-export function createApp({ health = createHealth(), mode = createMode(), env = process.env, netguard = { attempts: netguardAttempts } } = {}) {
+export function createApp({ health = createHealth(), mode = createMode(), env = process.env, netguard = { attempts: netguardAttempts }, consoleOptions = {} } = {}) {
   let epoch = 0; // counts resets
   const sessions = new Map();
   const app = express();
@@ -126,7 +128,10 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const b = req.body;
     if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).length !== 1 || !MODES.includes(b.source)) return bad(res, 'body must be exactly {"source": "mock" or "real"}');
     if (b.source === 'real' && mode.info().realAvailable !== true) return res.status(409).json({ error: 'conflict', message: mode.info().realReason });
+    const changed = mode.source() !== b.source;
     mode.set(b.source);
+    if (changed) epoch += 1;
+    if (changed) for (const s of sessions.values()) invalidateConsole(s);
     // A Personal Agent connection made in Real must not outlive the switch to Mock.
     if (b.source === 'mock') for (const s of sessions.values()) await disconnectMcp(s);
     return res.json({ ...mode.info(), banner: BANNER(mode.source()), epoch });
@@ -137,7 +142,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     prompts: PROMPT_CATEGORIES,
     tryOne: TRY_ONE,
     people: PEOPLE_IDS,
-    diagram: loadDiagram(DIAGRAM_NAMES[0]),
+    diagram: loadDiagram(DEFAULT_DIAGRAM_NAME),
     customer: { productName: CUSTOMER.branding.productName, vocabulary: CUSTOMER.vocabulary, vertical: CUSTOMER.vertical },
     scenario: SCENARIOS[CUSTOMER.vertical] || null,
     stories: STORIES.map((s) => ({ id: s.id, vertical: s.vertical, title: s.title, steps: s.steps })),
@@ -146,21 +151,66 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
 
   api.get('/diagram', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const name = DIAGRAM_NAMES.includes(req.query.name) ? req.query.name : DIAGRAM_NAMES[0];
+    const name = DIAGRAM_NAMES.includes(req.query.name) ? req.query.name : DEFAULT_DIAGRAM_NAME;
     return res.json(loadDiagram(name));
   });
 
-  api.post('/reset', (_req, res) => { epoch += 1; sessions.clear(); res.json({ ok: true, epoch }); });
+  const invalidateConsole = (session) => {
+    session.consoleGeneration = (session.consoleGeneration || 0) + 1;
+    session.signedIn = false; session.tokens = {}; session.tokenViews = [];
+    for (const run of session.consoleRuns || []) run.abort();
+  };
+  api.post('/reset', (_req, res) => { epoch += 1; for (const session of sessions.values()) invalidateConsole(session); sessions.clear(); res.json({ ok: true, epoch }); });
 
   const sessionOf = (req) => {
     // Workspace id (rule 13): one data namespace per visitor. Default "default"; a caller may
     // bring its own id in the X-Lab-Workspace header. Reset clears every workspace.
     const id = String(req.get('x-lab-workspace') || req.get('x-lab-session') || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'default';
-    if (!sessions.has(id)) sessions.set(id, { id, workspaceId: id, tools: [], oauth: {} });
+    if (!sessions.has(id)) sessions.set(id, { id, workspaceId: id, tools: [], oauth: {}, consoleGeneration: 0 });
     return sessions.get(id);
   };
 
   const realCfg = () => realEndpoints({ ...env, ...loadSharedEnv() });
+  const chain = createConsoleChain(consoleOptions);
+  const publicConsole = (session) => ({ signedIn: Boolean(session.signedIn), tokens: session.tokenViews || [], missingPf: mode.source() === 'real' ? missingPfSettings({ ...env, ...loadSharedEnv() }) : [], pfVariables: PF_VARIABLES });
+
+  api.get('/console/state', (req, res) => {
+    const session = sessionOf(req);
+    res.json(publicConsole(session));
+  });
+  api.post('/console/signin', async (req, res) => {
+    const session = sessionOf(req);
+    invalidateConsole(session); // a new sign-in also cancels an older in-flight sign-in
+    const source = mode.source();
+    const generation = session.consoleGeneration;
+    const controller = new AbortController();
+    (session.consoleRuns ||= new Set()).add(controller);
+    const assertActive = () => {
+      if (sessions.get(session.id) !== session || session.consoleGeneration !== generation || mode.source() !== source || controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+    };
+    const emitted = [];
+    const disconnect = () => { if (!res.writableEnded) invalidateConsole(session); };
+    res.once('close', disconnect);
+    try {
+      if (res.destroyed) return;
+      const out = await withConsolePfAccess(source, realCfg(), () => chain.signIn({ source, env: { ...env, ...loadSharedEnv() }, session, credentials: req.body, assertActive, signal: controller.signal, emit: (name, data) => { assertActive(); if (name === 'identity-token') session.tokenViews = [data]; emitted.push([name, data]); } }));
+      assertActive();
+      if (res.destroyed) return;
+      res.json({ ...out, events: emitted });
+    } catch (error) {
+      try { assertActive(); } catch {
+        if (!res.destroyed && !res.writableEnded) res.status(409).json({ error: 'request_cancelled', message: 'The Console session or mode changed; this request was stopped.' });
+        return;
+      }
+      const e = error instanceof ConsoleError ? error : new ConsoleError('pf_unreachable', 'PingFederate sign-in failed fail closed.', 502);
+      invalidateConsole(session);
+      if (!res.destroyed && !res.writableEnded) res.status(e.status).json({ ...publicConsole(session), error: e.code, code: e.code, message: e.reason });
+    } finally { res.off('close', disconnect); session.consoleRuns.delete(controller); }
+  });
+  api.post('/console/signout', (req, res) => {
+    const session = sessionOf(req); invalidateConsole(session);
+    res.json(publicConsole(session));
+  });
 
   // POST /api/chat {message} -> SSE events: trace, guard, mcp-call, mcp-result, token, rendered, blocked, done.
   api.post('/chat', async (req, res) => {
@@ -181,6 +231,111 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const started = Date.now();
     const at = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
     const trace = (kind, text, extra = {}) => send('trace', { kind, text, tp: traceparent(traceId), at: at(), ...extra });
+    const consoleRequested = req.body?.console === true;
+    const consoleSession = consoleRequested ? sessionOf(req) : null;
+    if (consoleRequested) {
+      const generation = consoleSession.consoleGeneration || 0;
+      const controller = new AbortController();
+      (consoleSession.consoleRuns ||= new Set()).add(controller);
+      // Aborting the browser fetch (view switch, tab close, navigation) closes the SSE response.
+      // Tie that disconnect to the same controller used by Reset, sign-out and mode changes.
+      res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+      const assertActive = () => {
+        if (sessions.get(consoleSession.id) !== consoleSession || consoleSession.consoleGeneration !== generation || mode.source() !== source || controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+      };
+      const emit = (name, data) => {
+        assertActive();
+        if (name === 'identity-token') consoleSession.tokenViews.push(data);
+        if (name === 'trace' && data.status === 'failed') {
+          trace(data.kind, data.text, { status: data.status, detail: data.detail });
+        } else send(name, data);
+      };
+      if (!consoleSession.signedIn) consoleSession.tokenViews = [];
+      else consoleSession.tokenViews = consoleSession.tokenViews.filter((item) => item.label.toLowerCase().includes('user access token'));
+      const fail = (error) => {
+        try { assertActive(); } catch { res.end(); return; }
+        const e = error instanceof ConsoleError ? error : new ConsoleError('console_failed', error instanceof Error ? error.message : String(error), 502);
+        const downstream = ['agent_failed', 'agent_timeout', 'agent_unreachable'].includes(e.code);
+        const boundary = downstream ? 'Central agent stopped the request fail closed' : e.code === 'console_failed' ? 'Console stopped the request fail closed' : 'PingFederate stopped the request fail closed';
+        trace('error', boundary, { status: 'failed', detail: { code: e.code, error: e.reason } });
+        send('error', { code: e.code, reason: e.reason });
+        send('done', { traceparent: traceparent(traceId) }); res.end();
+      };
+      try {
+        if (source === 'real') {
+          const missing = missingPfSettings({ ...env, ...loadSharedEnv() });
+          if (missing.length) throw new ConsoleError('not_configured', `Console Real needs ${PF_VARIABLES.join(', ')}. Missing: ${missing.join(', ')}; no exchange or agent request was sent.`);
+        }
+        if (!consoleSession.signedIn) {
+          send('error', { code: 'signin_required', reason: 'Sign in before using Console; no exchange or agent request was sent.' });
+          send('done', {}); res.end(); return;
+        }
+        const answer = source === 'mock' ? respond(message) : null;
+        if (answer?.kind === 'blocked') {
+          trace('guard', 'AI Gateway refused the prompt', { status: 'failed', policy: answer.policy });
+          send('blocked', { reason: answer.reason, policy: answer.policy });
+          send('decision', { outcome: 'DENY', text: `${answer.policy}: ${answer.reason}` });
+          send('done', { traceparent: traceparent(traceId) }); res.end(); return;
+        }
+        // The PF host joins the allowlist only in Real and only for this request's duration.
+        const cfg = realCfg();
+        await withConsolePfAccess(source, cfg, async () => {
+          trace('signin', 'User signed in at PingFederate', { status: 'ok' });
+          let delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, scopes: req.body?.scopes || {}, emit, assertActive, signal: controller.signal });
+          assertActive();
+          if (!answer?.mainOnly) {
+            delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, subject: delegated, scopes: req.body?.scopes || {}, worker: true, emit, assertActive, signal: controller.signal });
+            assertActive();
+            trace('a2a', source === 'mock' ? 'Main agent handed the request to the worker over A2A' : 'Main agent handed off over A2A; internal hops are not visible', { path: source === 'mock' ? 'console-delegate' : 'console-real', detail: { visible: source === 'mock', tokenSentToAgent: false } });
+          }
+          if (source === 'mock') {
+            if (answer?.kind === 'tool') {
+              trace('mcp-call', 'Worker called the MCP access tool', { tool: answer.tool, detail: answer.request || answer.result });
+              trace('mcp-result', 'MCP returned the access result', { tool: answer.tool, detail: answer.result });
+            }
+            const grants = answer?.result?.entitlements || answer?.result?.grants || [];
+            const resources = grants.map((g) => g.resource).filter(Boolean);
+            const text = `${mockAnswerText(answer)}${resources.length ? `\n\nGranted resources: ${resources.join(', ')}.` : ''}`;
+            trace('result', answer?.mainOnly ? 'Main agent responded without a worker call' : 'Worker agent response received');
+            send('token', { text });
+            send('rendered', { html: renderSafeMarkdown(text), tool: answer.kind === 'tool' ? answer.result : null });
+            send('decision', { outcome: 'PERMIT', text: answer?.kind === 'tool' ? 'The simulated gateway allowed the reported MCP tool action.' : 'The simulated agent allowed and answered this request.' });
+          } else {
+            const tp = traceparent(traceId);
+            assertActive();
+            let response;
+            let body;
+            try {
+              response = await fetch(jsonRpcUrl(cfg.agentUrl), {
+                  method: 'POST', headers: { 'Content-Type': 'application/json', traceparent: tp, ...(cfg.agentBearer ? { Authorization: `Bearer ${cfg.agentBearer}` } : {}) },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'message/send', params: { message: { messageId: randomUUID(), contextId: randomUUID(), role: 'user', parts: [{ kind: 'text', text: message }] } } }),
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
+              });
+            } catch (error) {
+              if (controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+              throw new ConsoleError(error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'agent_timeout' : 'agent_unreachable', 'The central agent could not be reached; the turn stopped fail closed.', 502);
+            }
+            try { body = await response.json(); }
+            catch (error) {
+              if (controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+              throw new ConsoleError(error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'agent_timeout' : 'agent_failed', 'The central agent returned an invalid response; the turn stopped fail closed.', 502);
+            }
+            assertActive(); // cancellation wins even if the agent response raced the mode change
+            if (!response.ok) throw new ConsoleError('agent_failed', body?.error?.message || `Central agent returned HTTP ${response.status}`, 502);
+            let text;
+            try { text = extractA2AText(body); }
+            catch (error) { throw new ConsoleError('agent_failed', error instanceof Error ? error.message : String(error), 502); }
+            // An ordinary A2A response is only an answer. Decision/policy records require a
+            // structured report from the central agent; response wording never invents one.
+            send('token', { text }); send('rendered', { html: renderSafeMarkdown(text) });
+            trace('result', 'Central agent responded; PingFederate tokens were not sent', { tokenSentToAgent: false });
+          }
+          send('done', { traceparent: traceparent(traceId) }); res.end();
+        });
+      } catch (error) { fail(error); }
+      finally { consoleSession.consoleRuns.delete(controller); }
+      return;
+    }
 
     const finish = async (answer) => {
       if (answer.kind === 'blocked') {

@@ -8,6 +8,7 @@ import { HELP_SECTIONS } from "./helpContent";
 // Opened from Customer Agent LAB (UC-TOOL3 routes here): strip + header Back only. Nothing is preselected.
 import ReturnLink from "./return-link/ReturnLink.jsx";
 import EndToEndTab from "./tabs/EndToEndTab.jsx";
+import ConsoleTab from "./tabs/ConsoleTab.jsx";
 import PersonalAgentTab from "./tabs/PersonalAgentTab.jsx";
 import TalkTrackTab from "./tabs/TalkTrackTab.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
@@ -16,11 +17,14 @@ export const TABS = [["end-to-end", "End to End"], ["mcp", "Personal Agent"], ["
 // The Real-or-mock modal's lines (shared/mode-modal), shortened from the old simulation text. Until /api/info answers (or if it fails) the modal shows nothing (mode null).
 export const MODE_LINES = {
   mock: "Simulated: the central agent, AI Guard blocks, MCP tools and LLM answer come from an in-process responder, and nothing leaves this machine. The Personal Agent tab connects only to an MCP server on this machine.",
-  real: "Chat is relayed to your configured central agent over A2A; only the answer and any AI Guard block come back, not the hops inside. The Personal Agent tab connects to the MCP URL you enter, on loopback or an allowed agent host only.",
+  real: "Chat is relayed to your configured central agent over A2A; only the answer and any AI Guard block come back, not the hops inside. Console separately signs in and performs token exchanges with your configured PingFederate; its PingFederate tokens are never sent to the central agent. The Personal Agent tab connects to the MCP URL you enter, on loopback or an allowed agent host only.",
 };
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not remembered */ } };
 const tabFromHash = () => { const id = window.location.hash.replace(/^#\/?/, "").split("?")[0]; return TABS.some(([t]) => t === id) ? id : "end-to-end"; };
+const viewFromHash = () => new URLSearchParams(window.location.hash.split("?")[1] || "").get("view") === "classic" ? "classic" : "console";
+// Owner 2026-12-07: Console is the standard default; the explicit Classic hash persists across tabs.
+const initialView = () => new URLSearchParams(window.location.hash.split("?")[1] || "").has("view") ? viewFromHash() : read("gws.view", "console") === "classic" ? "classic" : "console";
 const typing = (t) => !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
 
 export default function App() {
@@ -28,11 +32,15 @@ export default function App() {
   const [info, setInfo] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [tab, setTab] = useState(tabFromHash);
+  const [view, setViewState] = useState(initialView);
+  const setView = (next) => { setViewState(next); write("gws.view", next); window.location.hash = `#/end-to-end?view=${next}`; };
   const [helpOpen, setHelpOpen] = useState(false);
   const [theme, setThemeState] = useState(() => (["light", "dark"].includes(read("gws.theme", "")) ? read("gws.theme", "") : "system"));
   const setTheme = (t) => { write("gws.theme", t === "system" ? "" : t); setThemeState(t); };
   const [present, setPresent] = useState(() => read("gws.present", "0") === "1");
   const [announce, setAnnounce] = useState("");
+
+  const [resetEpoch, setResetEpoch] = useState(0);
 
   const loadAll = useCallback(async () => {
     const [c, i] = await Promise.all([getCatalog(), getInfo()]);
@@ -40,7 +48,7 @@ export default function App() {
     return i;
   }, []);
   useEffect(() => { loadAll().catch((e) => setLoadError(e.message)); }, [loadAll]);
-  useEffect(() => { const on = () => setTab(tabFromHash()); window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
+  useEffect(() => { const on = () => { setTab(tabFromHash()); const params = new URLSearchParams(window.location.hash.split("?")[1] || ""); setViewState(params.has("view") ? viewFromHash() : read("gws.view", "console") === "classic" ? "classic" : "console"); }; window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
   useEffect(() => { if (theme === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { if (present) document.documentElement.dataset.present = "1"; else delete document.documentElement.dataset.present; }, [present]);
   useEffect(() => {
@@ -80,7 +88,7 @@ export default function App() {
         </span>
         <nav className="shell-nav" aria-label="Tabs">
           {TABS.map(([id, label]) => (
-            <a key={id} href={`#/${id}`} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)} data-testid={`tab-${id}`}>{label}</a>
+            <a key={id} href={`#/${id}${id === "end-to-end" ? `?view=${view}` : ""}`} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)} data-testid={`tab-${id}`}>{label}</a>
           ))}
         </nav>
         {loaded && (
@@ -90,7 +98,7 @@ export default function App() {
             present={{ active: present, onToggle: () => setPresent((v) => { write("gws.present", v ? "0" : "1"); return !v; }), label: "Present" }}
             help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
             version={info?.version || null}
-            onReset={async () => { await resetServer(); setCatalog(await getCatalog()); setAnnounce("Server state reset."); }}
+            onReset={async () => { await resetServer(); setResetEpoch((value) => value + 1); setCatalog(await getCatalog()); setAnnounce("Server state reset."); }}
             talkTrack={{ active: tab === "talk", onToggle: () => { if (tab !== "talk") window.location.hash = "#/talk"; } }}
           >
             <ShelfLink />
@@ -107,7 +115,7 @@ export default function App() {
             ? <PersonalAgentTab source={source} />
             : tab === "talk"
               ? <TalkTrackTab />
-              : <EndToEndTab catalog={catalog} source={source} />}
+              : <><div className="view-switcher" role="group" aria-label="End to End view"><button type="button" className="btn small" aria-pressed={view === "classic"} onClick={() => setView("classic")}>Classic</button><button type="button" className="btn small" aria-pressed={view === "console"} onClick={() => setView("console")}>Console</button></div>{view === "console" ? <ConsoleTab key={`${source}:${view}:${resetEpoch}`} catalog={catalog} source={source} /> : <EndToEndTab catalog={catalog} source={source} />}</>}
       </main>
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/gateway-suite-LAB#readme" />
       <footer><p className="muted small">{source === "real" ? "Real mode: chat is relayed to the configured central agent." : "Mock mode: every agent, gateway, tool and answer is simulated in-process."}</p></footer>

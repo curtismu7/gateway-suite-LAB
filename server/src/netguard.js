@@ -11,14 +11,23 @@ import { isLoopbackHost } from './safety.js';
 let active = null;
 
 export function allowedOutboundHosts(list = []) {
-  return new Set((list || []).filter(Boolean).map((h) => String(h).toLowerCase()));
+  return new Set((list || []).filter(Boolean).map((h) => {
+    const host = String(h).toLowerCase();
+    try { return new URL(`http://${host}/`).hostname; } catch { return host; }
+  }));
 }
 
-// (Re)install the guard with the given extra host allowlist. Installing over an existing guard
-// with the same allowlist is a no-op; with a different one it rewrites the fetch guard only.
-export function installNetguard(allow = []) {
-  const allowSet = allowedOutboundHosts(allow);
-  if (active) { active.allow = allowSet; return active; }
+// Install the process guard once. Reinstallation updates the same live-set alias used by
+// the delayed-Classic-request guard; Console only adds and removes its scoped PF exception.
+export function installNetguard(allow) {
+  const allowSet = active?.allow || allowedOutboundHosts(allow);
+  if (active) {
+    if (allow !== undefined) {
+      active.allow.clear();
+      for (const host of allowedOutboundHosts(allow)) active.allow.add(host);
+    }
+    return active;
+  }
   const attempts = [];
   const real = {
     connect: net.Socket.prototype.connect, lookup: dns.lookup, fetch: globalThis.fetch, send: dgram.Socket.prototype.send, udpConnect: dgram.Socket.prototype.connect,
@@ -50,7 +59,10 @@ export function installNetguard(allow = []) {
     if (typeof a === 'string' && Number.isNaN(Number(a))) return 'unix-socket';
     return typeof args[1] === 'string' ? args[1] : 'localhost';
   };
-  const outboundOk = (host) => isLoopbackHost(host) || allowSet.has(String(host).toLowerCase());
+  const outboundOk = (host) => {
+    const h = allowedOutboundHosts([host]).values().next().value;
+    return isLoopbackHost(h) || allowSet.has(h);
+  };
   net.Socket.prototype.connect = function guardedConnect(...args) {
     const host = hostOf(args);
     if (!outboundOk(host)) { attempts.push(`socket:${host}`); throw new Error(`network blocked: ${host}`); }

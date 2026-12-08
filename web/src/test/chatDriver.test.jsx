@@ -28,6 +28,8 @@ const CATALOG = {
 vi.mock("../lib/api.js", () => ({
   getInfo: vi.fn(async () => ({ source: "mock", realAvailable: false, realReason: "not configured", banner: "B", epoch: 0 })),
   getCatalog: vi.fn(async () => CATALOG),
+  getDiagram: vi.fn(async () => CATALOG.diagram),
+  getConsoleState: vi.fn(async () => ({ signedIn: false, tokens: [], missingPf: [], pfVariables: [] })),
   getMcpDefaults: vi.fn(async () => ({ source: "mock", mockMcpUrl: "http://127.0.0.1:9/mock/mcp" })),
   requestModeSwitch: vi.fn(async (source) => ({ source, realAvailable: false, banner: "B", epoch: 0 })),
   resetServer: vi.fn(async () => ({ ok: true, epoch: 1 })),
@@ -43,7 +45,7 @@ const answers = () => vi.mocked(chatStream).mockImplementation(async (message, o
 });
 
 beforeEach(() => {
-  window.location.hash = "";
+  window.location.hash = "#/end-to-end?view=classic"; // these pre-existing tests exercise Classic explicitly
   vi.mocked(chatStream).mockReset();
   vi.mocked(getInfo).mockClear();
   vi.mocked(getCatalog).mockClear();

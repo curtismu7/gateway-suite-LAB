@@ -23,6 +23,8 @@ vi.mock("../lib/api.js", () => ({
       paths: [{ id: "path-delegate", label: "delegation", hops: ["main", "worker"] }],
     },
   })),
+  getDiagram: vi.fn(async () => ({ schema: "diagram-studio/1", id: "gateway-console", groups: {}, nodes: [], edges: [], paths: [] })),
+  getConsoleState: vi.fn(async () => ({ signedIn: false, tokens: [], missingPf: [], pfVariables: [] })),
   getMcpDefaults: vi.fn(async () => ({ source: "mock", mockMcpUrl: "http://127.0.0.1:9/mock/mcp" })),
   requestModeSwitch: vi.fn(),
   resetServer: vi.fn(async () => ({ ok: true, epoch: 1 })),
