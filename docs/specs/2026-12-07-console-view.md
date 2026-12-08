@@ -1,6 +1,6 @@
 # gateway-suite-LAB: "Console" view spec
 
-**Status:** agreed on lab and IdP (owner, 2026-12-07), not built   **Owner:** curtismu7
+**Status:** implementation and verification in progress (owner, 2026-12-07)   **Owner:** curtismu7
 
 ## Goal
 Add a second UI to gateway-suite-LAB that shows an agent request end to end with the identity chain visible. Today's UI stays. Presenters pick the one they want.
@@ -8,12 +8,14 @@ Add a second UI to gateway-suite-LAB that shows an agent request end to end with
 Reference captures (layout and behaviour only; copy no names, hosts or branding from them): `~/Development/agent-control-demo-capture/` (`DEMO-NOTES.md`, `screenshots/`, `agent-control-demo.mp4`). They are local files and are never committed.
 
 ## Design
-- **Switcher** "Classic | Console" on the End to End tab. Classic is the default and is unchanged. The choice is kept in the hash (`#/end-to-end?view=console`) and localStorage.
+- **HTML reference (owner update, 2026-12-07):** `/Users/cmuir/Development/AI-DEMO-Standalone-wt/console-standard/docs/console-view-mock/index.html` matches the layout, colours and interactions below. It remains a local reference, not a source of code or branding. Presets stage the prompt for Send/Step; Send reveals the completed turn, Step reveals completed rows one at a time.
+- **Switcher** "Classic | Console" on the End to End tab. **Owner change, 2026-12-07: Console is the default; Classic is unchanged and reached through the switch.** The choice is kept in the explicit hash (`#/end-to-end?view=classic` or `?view=console`) and localStorage. The explicit hash takes precedence; a remembered choice survives tab switches.
 - **Console layout:** request-flow diagram on top (User, Portal, IdP, Main Agent, A2A gateway, Worker Agent, MCP gateway, MCP, plus a gateway and LLM under each agent). Below it four columns: Preset prompts (category select) | Chat (Send, Step) | Trace (Clear) | Active Tokens. Columns stack at 375px.
 - **Diagram:** a new named file in `server/diagrams` (movable, Simulate, Reset, speed). Classic keeps `gateway-e2e.json`. Used edges light up; a block marks the gateway that refused and a banner names the policy.
 - **Trace and tokens:** every row expands inline and has a pop-out (reuse `FloatingDialog`). Tokens show header, claims and the raw token (house rule: raw for education; Mock ones labelled MOCK). Client secrets are never returned or logged.
 - **Step:** the turn runs once; the view reveals one trace entry at a time ("Next step", "Run to end"). Stepping never sends anything again.
 - **Settings dialog (Console only):** optional requested scopes for each of the two exchanges. Client ids and secrets come from the env file, not the browser.
+- **Look (owner addition, 2026-12-07):** Console alone follows the reference-video palette and style in `2026-12-07-console-first-standard.md` §2a: scoped `--console-*` tokens, a light gray page, flat white cards, thin gray borders, red primary actions, blue MCP/pop-out icons, green used edges and brown guard blocks, with four edge-joined columns under the diagram card. Dark uses the shared dark surface tokens. Classic and decision/Details UI are not restyled.
 - **Story:** the lab's PingAir world and prompt categories. The three Console starters: "What are you allowed to do?", "What access does bob.reyes have?", "Open a ticket to revoke bob.reyes's access to fare-payments-api".
 
 ## Token chain (RFC 8693, PingFederate)
@@ -49,7 +51,7 @@ Port `exchange.js`, `pf.js`, `piflow.js`, `mockpf.js` and what they need from pi
 - Mode or view switched mid-turn; Reset and sign-out clear the tokens.
 
 ## Out of scope
-Real worker or MCP agents; changing what Classic or Personal Agent do; redirect login; making Console the default; the consumer-first view (rule 32), which is a separate job.
+Real worker or MCP agents; changing what Classic or Personal Agent do; redirect login; the consumer-first view (rule 32), which is a separate job.
 
 ## Must not break
 Mock = zero non-loopback outbound; loopback bind and Host check; bearer and client secrets write-only; the four story packs and the airline default.

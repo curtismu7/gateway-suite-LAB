@@ -1,11 +1,11 @@
 import { test, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
 import App, { MODE_LINES } from "../App.jsx";
 import ModeToggle from "../components/ModeToggle.jsx";
 import { setJsonView } from "../components/JsonPane.jsx";
-import { chatStream, mcpCall, requestModeSwitch, getCatalog, getInfo } from "../lib/api.js";
+import { chatStream, mcpCall, requestModeSwitch, getCatalog, getInfo, getConsoleState, resetServer } from "../lib/api.js";
 import { AIRLINE } from "../../../server/src/brand/airlineBrand.js";
 import { SCENARIOS } from "../../../server/src/stories.js";
 
@@ -39,9 +39,13 @@ const CATALOG = {
 vi.mock("../lib/api.js", () => ({
   getInfo: vi.fn(async () => ({ source: "mock", realAvailable: false, realReason: "Real mode is not configured. Set CENTRAL_AGENT_A2A_URL in ~/Development/.env", banner: "B", epoch: 0 })),
   getCatalog: vi.fn(async () => CATALOG),
+  getDiagram: vi.fn(async () => DIAGRAM),
+  getConsoleState: vi.fn(async () => ({ signedIn: false, tokens: [], missingPf: [], pfVariables: [] })),
+  resetServer: vi.fn(async () => ({ ok: true, epoch: 1 })),
+  consoleSignIn: vi.fn(async () => ({ signedIn: true, token: { id: "user", label: "MOCK user access token", raw: "MOCK", checks: [] } })),
+  consoleSignOut: vi.fn(async () => ({ signedIn: false, tokens: [] })),
   getMcpDefaults: vi.fn(async () => ({ source: "mock", mockMcpUrl: "http://127.0.0.1:9/mock/mcp" })),
   requestModeSwitch: vi.fn(async (source) => ({ source, realAvailable: false, realReason: "not configured", banner: "B", epoch: 0 })),
-  resetServer: vi.fn(async () => ({ ok: true, epoch: 1 })),
   chatStream: vi.fn(),
   mcpConnect: vi.fn(async () => ({ connected: true, tools: [{ name: "who_has_role", description: "d", inputSchema: { type: "object", properties: { role: { type: "string" } }, required: ["role"] } }], pendingOAuth: "" })),
   mcpStatus: vi.fn(async () => ({ connected: false, tools: [], pendingOAuth: "" })),
@@ -54,6 +58,94 @@ beforeEach(() => {
   vi.mocked(chatStream).mockReset();
   vi.mocked(mcpCall).mockReset();
   vi.mocked(getCatalog).mockClear();
+  vi.mocked(getInfo).mockResolvedValue({ source: "mock", realAvailable: false, realReason: "Real mode is not configured. Set CENTRAL_AGENT_A2A_URL in ~/Development/.env", banner: "B", epoch: 0 });
+  vi.mocked(getConsoleState).mockResolvedValue({ signedIn: false, tokens: [], missingPf: [], pfVariables: [] });
+  window.location.hash = "#/end-to-end?view=classic"; // legacy app tests select Classic; Console tests opt in below
+  vi.mocked(resetServer).mockClear();
+});
+
+test("End to End defaults to Console; explicit hash wins, chosen Classic survives tabs, and preferences persist", async () => {
+  window.location.hash = "#/end-to-end";
+  const first = render(<App />);
+  expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Console" })).toHaveAttribute("aria-pressed", "true");
+  first.unmount();
+
+  localStorage.setItem("gws.view", "classic");
+  render(<App />);
+  expect(await screen.findByTestId("chat-input")).toBeInTheDocument();
+  await userEvent.click(await screen.findByTestId("tab-mcp"));
+  await userEvent.click(screen.getByTestId("tab-end-to-end"));
+  expect(await screen.findByTestId("chat-input")).toBeInTheDocument();
+  expect(localStorage.getItem("gws.view")).toBe("classic");
+  await userEvent.click(screen.getByRole("button", { name: "Console" }));
+  expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+  expect(window.location.hash).toBe("#/end-to-end?view=console");
+  expect(localStorage.getItem("gws.view")).toBe("console");
+  await userEvent.click(await screen.findByTestId("tab-mcp"));
+  await userEvent.click(screen.getByTestId("tab-end-to-end"));
+  expect(localStorage.getItem("gws.view")).toBe("console");
+  expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+  cleanup();
+  window.location.hash = "#/end-to-end?view=console";
+  localStorage.setItem("gws.view", "classic");
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+  cleanup();
+  window.location.hash = "#/end-to-end?view=classic";
+  localStorage.setItem("gws.view", "console");
+  render(<App />);
+  expect(await screen.findByTestId("chat-input")).toBeInTheDocument();
+  expect(localStorage.getItem("gws.view")).toBe("console");
+});
+
+test("changing mode mid-turn unmounts Console so its inflight request is cancelled", async () => {
+  window.location.hash = "#/end-to-end?view=console";
+  let cancelled = false;
+  vi.mocked(chatStream).mockImplementation(async (_message, _emit, signal) => new Promise((resolve) => {
+    signal.addEventListener("abort", () => { cancelled = true; resolve(); });
+  }));
+  vi.mocked(getInfo).mockResolvedValue({ source: "mock", realAvailable: true, realReason: null, epoch: 0 });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Console" });
+  await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument());
+  await userEvent.type(screen.getByLabelText("Console message"), "What access does bob.reyes have?");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(chatStream).toHaveBeenCalledTimes(1));
+  await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+  await waitFor(() => expect(cancelled).toBe(true));
+  expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+});
+
+test("application Reset remounts Console and cancels a partial turn, clearing displayed tokens and answer", async () => {
+  window.location.hash = "#/end-to-end?view=console";
+  let finish;
+  vi.mocked(chatStream).mockImplementationOnce((_message, emit) => new Promise((resolve) => {
+    emit("identity-token", { id: "actor", label: "Main actor token", raw: "actor", checks: [], claims: {} });
+    emit("rendered", { html: "<p>Partial answer</p>" });
+    finish = resolve;
+  }));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  await screen.findByRole("button", { name: "Sign out" });
+  await userEvent.click(screen.getByRole("button", { name: "What access does bob.reyes have?" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(chatStream).toHaveBeenCalled());
+  let cancelled = false;
+  const signal = vi.mocked(chatStream).mock.calls[0][2];
+  signal.addEventListener("abort", () => { cancelled = true; });
+  await userEvent.click(screen.getByTestId("reset"));
+  await waitFor(() => expect(resetServer).toHaveBeenCalled());
+  expect(cancelled).toBe(true);
+  await screen.findByRole("button", { name: "Sign in" });
+  await screen.findByTestId("console-empty-tokens");
+  expect(screen.getByText("Sign-in required")).toBeInTheDocument();
+  expect(screen.queryByTestId("console-answer")).not.toBeInTheDocument();
+  expect(screen.queryByText("Main actor token")).not.toBeInTheDocument();
+  finish();
+  expect(screen.queryByText("Partial answer")).not.toBeInTheDocument();
+  expect(screen.queryByText("Main actor token")).not.toBeInTheDocument();
 });
 
 test("modal: none while loading, MOCK once /api/info answers, with the lab's own line; Got it closes it; no simulation banner", async () => {
@@ -230,7 +322,6 @@ test("grant rows render Expired / Never used / Active tags", async () => {
 });
 
 test("default story: the greeting names the airline's assistant (a fictional airline); no scenario in the catalog leaves a plain assistant", async () => {
-  window.location.hash = "#/end-to-end"; // earlier tests leave another tab selected
   vi.mocked(getCatalog).mockResolvedValueOnce({ ...CATALOG, scenario: SCENARIOS.airlines });
   const { unmount } = render(<App />);
   await screen.findByTestId("mode-badge");

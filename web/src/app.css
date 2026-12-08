@@ -31,6 +31,8 @@ code { font-size: 13px; overflow-wrap: anywhere; }
 .shell-bar .shell-right { margin-left: auto; } /* TopMenu renders .top-menu.shell-right; its own layout stays */
 @media (max-width: 600px) { .shell-bar { gap: 10px; padding: 10px 16px; } .shell-nav { order: 3; flex-basis: 100%; } }
 .mode-toggle { display: flex; gap: 10px; align-items: center; padding: 0 12px 0 4px; }
+.view-switcher { display: flex; gap: 4px; width: max-content; margin: 16px 0 6px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.view-switcher .btn[aria-pressed="true"] { background: var(--accent-gradient); color: var(--on-accent); border-color: var(--primary-edge); }
 
 .card { padding: 14px 16px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); border-top: 4px solid var(--accent); }
 .alert { padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--danger-text); border: 1px solid var(--danger-text); }

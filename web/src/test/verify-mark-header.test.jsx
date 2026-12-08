@@ -8,6 +8,8 @@ import App from "../App.jsx";
 vi.mock("../lib/api.js", () => ({
   getInfo: vi.fn(async () => ({ source: "mock", realAvailable: false, realReason: "x", banner: "B", epoch: 0 })),
   getCatalog: vi.fn(async () => ({ banner: "B", source: "mock", prompts: [], diagram: { schema: "diagram-studio/1", id: "gateway-e2e", title: "End to End", lede: "", groups: {}, nodes: [], edges: [], paths: [] } })),
+  getDiagram: vi.fn(async () => ({ schema: "diagram-studio/1", id: "gateway-console", groups: {}, nodes: [], edges: [], paths: [] })),
+  getConsoleState: vi.fn(async () => ({ signedIn: false, tokens: [], missingPf: [], pfVariables: [] })),
   getMcpDefaults: vi.fn(async () => ({ source: "mock", mockMcpUrl: "http://127.0.0.1:9/mock/mcp" })),
   requestModeSwitch: vi.fn(),
   resetServer: vi.fn(async () => ({ ok: true, epoch: 1 })),

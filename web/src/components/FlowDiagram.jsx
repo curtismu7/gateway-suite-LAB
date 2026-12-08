@@ -26,7 +26,7 @@ function boxStyle(color) {
   };
 }
 
-export default function FlowDiagram({ diagram, activePath, blocked, speed, onReset }) {
+export default function FlowDiagram({ diagram, activePath, blocked, speed, onReset, syncEdges = false }) {
   const [version, setVersion] = useState(0);
   const layout = useMemo(() => {
     if (!diagram) return { nodes: [], edges: [] };
@@ -37,7 +37,8 @@ export default function FlowDiagram({ diagram, activePath, blocked, speed, onRes
       style: boxStyle(diagram.groups?.[n.group]?.color),
       draggable: true,
     }));
-    const pathHops = new Set((diagram.paths || []).find((p) => p.id === activePath)?.hops || []);
+    const selectedPaths = Array.isArray(activePath) ? activePath : [activePath];
+    const pathHops = new Set((diagram.paths || []).filter((p) => selectedPaths.includes(p.id)).flatMap((p) => p.hops || []));
     const edges = diagram.edges.map((e) => {
       const onPath = activePath && pathHops.has(e.from) && pathHops.has(e.to);
       return {
@@ -57,11 +58,13 @@ export default function FlowDiagram({ diagram, activePath, blocked, speed, onRes
   }, [diagram, activePath, blocked]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(layout.nodes);
-  const [edges, , onEdgesChange] = useEdgesState(layout.edges);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(layout.edges);
   useEffect(() => { setNodes(layout.nodes); setVersion((v) => v + 1); }, [layout, setNodes]);
+  // Console loads its named diagram asynchronously; Classic's bundled synchronous layout is unchanged.
+  useEffect(() => { if (syncEdges) setEdges(layout.edges); }, [layout, setEdges, syncEdges]);
 
   return (
-    <div className="flow" data-testid="flow" data-active-path={activePath || ""} data-blocked={blocked ? "1" : "0"} data-speed={speed} key={version}>
+    <div className="flow" data-testid="flow" data-active-path={Array.isArray(activePath) ? activePath.join(" ") : activePath || ""} data-blocked={blocked ? "1" : "0"} data-speed={speed} style={{ "--console-speed": speed }} key={version}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

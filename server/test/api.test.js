@@ -108,6 +108,11 @@ test('catalog lists the eight prompt categories and a valid diagram', async () =
     assert.ok(r.json.prompts.some((c) => c.key === key), `category ${key}`);
   }
   assert.equal(r.json.diagram.schema, 'diagram-studio/1');
+  assert.equal(r.json.diagram.id, 'gateway-e2e', 'Classic diagram must not change when Console adds its own diagram');
+  assert.ok(r.json.diagram.nodes.some((node) => node.label === 'Main Agent'));
+  assert.ok(!r.json.diagram.nodes.some((node) => node.id === 'portal' || node.label === 'PingFederate'));
+  assert.equal((await call(mk(), 'GET', '/api/diagram?name=gateway-console')).json.id, 'gateway-console');
+  assert.equal((await call(mk(), 'GET', '/api/diagram?name=not-a-diagram')).json.id, 'gateway-e2e');
   assert.ok(r.json.diagram.nodes.length >= 5);
 });
 

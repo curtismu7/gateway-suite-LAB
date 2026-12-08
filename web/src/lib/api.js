@@ -16,13 +16,17 @@ export const getMcpDefaults = () => getJson("/api/mcp/defaults");
 // Rule 19: switch the runtime mode. Real unconfigured -> 409 with the server's how-to message.
 export const requestModeSwitch = (source) => postJson("/api/mode", { source });
 export const resetServer = () => postJson("/api/reset");
+export const getDiagram = (name) => getJson(`/api/diagram?name=${encodeURIComponent(name)}`);
+export const getConsoleState = () => getJson("/api/console/state");
+export const consoleSignIn = (credentials = {}) => postJson("/api/console/signin", credentials);
+export const consoleSignOut = () => postJson("/api/console/signout");
 
 // POST /api/chat and read the SSE event stream. onEvent(name, payload) per frame.
-export async function chatStream(message, onEvent, signal) {
+export async function chatStream(message, onEvent, signal, options = {}) {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, ...options }),
     signal,
   });
   if (!res.ok || !res.body) {

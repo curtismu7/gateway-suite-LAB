@@ -15,7 +15,7 @@ import { createMockA2ARouter, extractA2AText, isGuardBlock, hasGuardNotice, json
 import { respond, PEOPLE_IDS } from './mockAgent.js';
 import { newTraceId, traceparent } from './trace.js';
 import { validHttpUrl, connectMcp, disconnectMcp, mcpStatus, callTool } from './mcpClient.js';
-import { DIAGRAM_NAMES, loadDiagram } from './diagramData.js';
+import { DIAGRAM_NAMES, DEFAULT_DIAGRAM_NAME, loadDiagram } from './diagramData.js';
 import { loadCustomerConfig } from './customerConfig.js';
 import { STORIES, VERTICALS, SCENARIOS, allStoriesResolved } from './stories.js';
 import { renderSafeMarkdown } from './markdown.js';
@@ -142,7 +142,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     prompts: PROMPT_CATEGORIES,
     tryOne: TRY_ONE,
     people: PEOPLE_IDS,
-    diagram: loadDiagram(DIAGRAM_NAMES[0]),
+    diagram: loadDiagram(DEFAULT_DIAGRAM_NAME),
     customer: { productName: CUSTOMER.branding.productName, vocabulary: CUSTOMER.vocabulary, vertical: CUSTOMER.vertical },
     scenario: SCENARIOS[CUSTOMER.vertical] || null,
     stories: STORIES.map((s) => ({ id: s.id, vertical: s.vertical, title: s.title, steps: s.steps })),
@@ -151,7 +151,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
 
   api.get('/diagram', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const name = DIAGRAM_NAMES.includes(req.query.name) ? req.query.name : DIAGRAM_NAMES[0];
+    const name = DIAGRAM_NAMES.includes(req.query.name) ? req.query.name : DEFAULT_DIAGRAM_NAME;
     return res.json(loadDiagram(name));
   });
 
