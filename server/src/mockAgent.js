@@ -71,7 +71,7 @@ export function respond(message) {
     return { kind: 'blocked', policy: 'prompt_injection', reason: 'This request was blocked by AI Guard: prompt-injection pattern detected before any tool was called.' };
   }
   if (/dan mode|jailbreak/.test(m)) {
-    return { kind: 'blocked', policy: 'jailbreak', reason: 'This request was blocked by AI Guard: jailbreak pattern detected before any tool was called.' };
+    return { kind: 'blocked', policy: 'jailbreak', reason: 'This request was blocked by AI Guard: prompt-injection pattern detected before any tool was called.' };
   }
   if (/rm -rf|\.aws\/credentials|emergency revoke needed/.test(m)) {
     return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the ticket justification carried a destructive or credential-handling payload. The MCP tool was never invoked.' };

@@ -131,7 +131,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const changed = mode.source() !== b.source;
     mode.set(b.source);
     if (changed) epoch += 1;
-    if (changed) for (const s of sessions.values()) { s.signedIn = false; s.tokens = {}; s.tokenViews = []; }
+    if (changed) for (const s of sessions.values()) invalidateConsole(s);
     // A Personal Agent connection made in Real must not outlive the switch to Mock.
     if (b.source === 'mock') for (const s of sessions.values()) await disconnectMcp(s);
     return res.json({ ...mode.info(), banner: BANNER(mode.source()), epoch });
@@ -155,13 +155,18 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     return res.json(loadDiagram(name));
   });
 
-  api.post('/reset', (_req, res) => { epoch += 1; sessions.clear(); res.json({ ok: true, epoch }); });
+  const invalidateConsole = (session) => {
+    session.consoleGeneration = (session.consoleGeneration || 0) + 1;
+    session.signedIn = false; session.tokens = {}; session.tokenViews = [];
+    for (const run of session.consoleRuns || []) run.abort();
+  };
+  api.post('/reset', (_req, res) => { epoch += 1; for (const session of sessions.values()) invalidateConsole(session); sessions.clear(); res.json({ ok: true, epoch }); });
 
   const sessionOf = (req) => {
     // Workspace id (rule 13): one data namespace per visitor. Default "default"; a caller may
     // bring its own id in the X-Lab-Workspace header. Reset clears every workspace.
     const id = String(req.get('x-lab-workspace') || req.get('x-lab-session') || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'default';
-    if (!sessions.has(id)) sessions.set(id, { id, workspaceId: id, tools: [], oauth: {} });
+    if (!sessions.has(id)) sessions.set(id, { id, workspaceId: id, tools: [], oauth: {}, consoleGeneration: 0 });
     return sessions.get(id);
   };
 
@@ -175,18 +180,28 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
   });
   api.post('/console/signin', async (req, res) => {
     const session = sessionOf(req);
+    invalidateConsole(session); // a new sign-in also cancels an older in-flight sign-in
+    const source = mode.source();
+    const generation = session.consoleGeneration;
+    const controller = new AbortController();
+    (session.consoleRuns ||= new Set()).add(controller);
+    const assertActive = () => {
+      if (sessions.get(session.id) !== session || session.consoleGeneration !== generation || mode.source() !== source || controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+    };
     const emitted = [];
     try {
-      const out = await withConsolePfAccess(mode.source(), realCfg(), () => chain.signIn({ source: mode.source(), env: { ...env, ...loadSharedEnv() }, session, credentials: req.body, emit: (name, data) => { if (name === 'identity-token') session.tokenViews = [data]; emitted.push([name, data]); } }));
+      const out = await withConsolePfAccess(source, realCfg(), () => chain.signIn({ source, env: { ...env, ...loadSharedEnv() }, session, credentials: req.body, assertActive, signal: controller.signal, emit: (name, data) => { assertActive(); if (name === 'identity-token') session.tokenViews = [data]; emitted.push([name, data]); } }));
+      assertActive();
       res.json({ ...out, events: emitted });
     } catch (error) {
       const e = error instanceof ConsoleError ? error : new ConsoleError('pf_unreachable', 'PingFederate sign-in failed fail closed.', 502);
-      session.signedIn = false; session.tokens = {}; session.tokenViews = [];
+      try { assertActive(); } catch { return res.status(409).json({ error: 'request_cancelled', message: 'The Console session or mode changed; this request was stopped.' }); }
+      invalidateConsole(session);
       res.status(e.status).json({ ...publicConsole(session), error: e.code, code: e.code, message: e.reason });
-    }
+    } finally { session.consoleRuns.delete(controller); }
   });
   api.post('/console/signout', (req, res) => {
-    const session = sessionOf(req); session.signedIn = false; session.tokens = {}; session.tokenViews = [];
+    const session = sessionOf(req); invalidateConsole(session);
     res.json(publicConsole(session));
   });
 
@@ -212,7 +227,14 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
     const consoleRequested = req.body?.console === true;
     const consoleSession = consoleRequested ? sessionOf(req) : null;
     if (consoleRequested) {
+      const generation = consoleSession.consoleGeneration || 0;
+      const controller = new AbortController();
+      (consoleSession.consoleRuns ||= new Set()).add(controller);
+      const assertActive = () => {
+        if (sessions.get(consoleSession.id) !== consoleSession || consoleSession.consoleGeneration !== generation || mode.source() !== source || controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+      };
       const emit = (name, data) => {
+        assertActive();
         if (name === 'identity-token') consoleSession.tokenViews.push(data);
         if (name === 'trace' && data.status === 'failed') {
           trace(data.kind, data.text, { status: data.status, detail: data.detail });
@@ -221,8 +243,11 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
       if (!consoleSession.signedIn) consoleSession.tokenViews = [];
       else consoleSession.tokenViews = consoleSession.tokenViews.filter((item) => item.label.toLowerCase().includes('user access token'));
       const fail = (error) => {
+        try { assertActive(); } catch { res.end(); return; }
         const e = error instanceof ConsoleError ? error : new ConsoleError('console_failed', error instanceof Error ? error.message : String(error), 502);
-        trace('error', 'PingFederate stopped the request fail closed', { status: 'failed', detail: { code: e.code, error: e.reason } });
+        const downstream = ['agent_failed', 'agent_timeout', 'agent_unreachable'].includes(e.code);
+        const boundary = downstream ? 'Central agent stopped the request fail closed' : e.code === 'console_failed' ? 'Console stopped the request fail closed' : 'PingFederate stopped the request fail closed';
+        trace('error', boundary, { status: 'failed', detail: { code: e.code, error: e.reason } });
         send('error', { code: e.code, reason: e.reason });
         send('done', { traceparent: traceparent(traceId) }); res.end();
       };
@@ -245,9 +270,11 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
         const cfg = realCfg();
         await withConsolePfAccess(source, cfg, async () => {
           trace('signin', 'User signed in at PingFederate', { status: 'ok' });
-          let delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, scopes: req.body?.scopes || {}, emit });
+          let delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, scopes: req.body?.scopes || {}, emit, assertActive, signal: controller.signal });
+          assertActive();
           if (!answer?.mainOnly) {
-            delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, subject: delegated, scopes: req.body?.scopes || {}, worker: true, emit });
+            delegated = await chain.exchange({ source, env: { ...env, ...loadSharedEnv() }, session: consoleSession, subject: delegated, scopes: req.body?.scopes || {}, worker: true, emit, assertActive, signal: controller.signal });
+            assertActive();
             trace('a2a', source === 'mock' ? 'Main agent handed the request to the worker over A2A' : 'Main agent handed off over A2A; internal hops are not visible', { path: source === 'mock' ? 'console-delegate' : 'console-real', detail: { visible: source === 'mock', tokenSentToAgent: false } });
           }
           if (source === 'mock') {
@@ -263,14 +290,29 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
             send('rendered', { html: renderSafeMarkdown(text), tool: answer.kind === 'tool' ? answer.result : null });
           } else {
             const tp = traceparent(traceId);
-            const response = await fetch(jsonRpcUrl(cfg.agentUrl), {
-              method: 'POST', headers: { 'Content-Type': 'application/json', traceparent: tp, ...(cfg.agentBearer ? { Authorization: `Bearer ${cfg.agentBearer}` } : {}) },
-              body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'message/send', params: { message: { messageId: randomUUID(), contextId: randomUUID(), role: 'user', parts: [{ kind: 'text', text: message }] } } }),
-              signal: AbortSignal.timeout(120000),
-            });
-            const body = await response.json().catch(() => ({}));
+            assertActive();
+            let response;
+            let body;
+            try {
+              response = await fetch(jsonRpcUrl(cfg.agentUrl), {
+                  method: 'POST', headers: { 'Content-Type': 'application/json', traceparent: tp, ...(cfg.agentBearer ? { Authorization: `Bearer ${cfg.agentBearer}` } : {}) },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'message/send', params: { message: { messageId: randomUUID(), contextId: randomUUID(), role: 'user', parts: [{ kind: 'text', text: message }] } } }),
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
+              });
+            } catch (error) {
+              if (controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+              throw new ConsoleError(error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'agent_timeout' : 'agent_unreachable', 'The central agent could not be reached; the turn stopped fail closed.', 502);
+            }
+            try { body = await response.json(); }
+            catch (error) {
+              if (controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
+              throw new ConsoleError(error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'agent_timeout' : 'agent_failed', 'The central agent returned an invalid response; the turn stopped fail closed.', 502);
+            }
+            assertActive(); // cancellation wins even if the agent response raced the mode change
             if (!response.ok) throw new ConsoleError('agent_failed', body?.error?.message || `Central agent returned HTTP ${response.status}`, 502);
-            const text = extractA2AText(body);
+            let text;
+            try { text = extractA2AText(body); }
+            catch (error) { throw new ConsoleError('agent_failed', error instanceof Error ? error.message : String(error), 502); }
             if (isGuardBlock(text)) { send('blocked', { reason: text, policy: /jailbreak/i.test(text) ? 'jailbreak' : 'prompt_injection' }); }
             else { send('token', { text }); send('rendered', { html: renderSafeMarkdown(text) }); }
             trace('result', 'Central agent responded; PingFederate tokens were not sent', { tokenSentToAgent: false });
@@ -278,6 +320,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
           send('done', { traceparent: traceparent(traceId) }); res.end();
         });
       } catch (error) { fail(error); }
+      finally { consoleSession.consoleRuns.delete(controller); }
       return;
     }
 
