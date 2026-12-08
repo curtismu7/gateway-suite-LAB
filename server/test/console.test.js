@@ -22,7 +22,7 @@ async function request(app, method, route, body, headers = {}) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}${route}`, { method, headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, host: `localhost:${port}`, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await fetch(`http://127.0.0.1:${port}${route}`, { method, headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, host: `localhost:${port}`, ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(2500) });
     if ((res.headers.get('content-type') || '').includes('text/event-stream')) {
       const events = [];
       for (const frame of (await res.text()).split('\n\n')) {
@@ -41,35 +41,31 @@ async function openChat(message, app) {
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
-  const response = await fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, host: `localhost:${port}` }, body: JSON.stringify({ message, console: true }) });
+  const body = JSON.stringify({ message, console: true });
+  const client = http.request({ port, hostname: '127.0.0.1', path: '/api/chat', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), origin: `http://127.0.0.1:${port}` } });
+  client.end(body);
+  const response = await new Promise((resolve, reject) => { client.once('response', resolve); client.once('error', reject); });
+  await new Promise((resolve, reject) => { response.once('readable', resolve); response.once('error', reject); });
+  if (response.statusCode !== 200) { response.resume(); server.closeAllConnections(); await new Promise((r) => server.close(r)); throw new Error(`Console SSE returned HTTP ${response.statusCode}`); }
+  const disconnect = () => { response.destroy(); client.destroy(); };
   const done = (async () => {
     const events = [];
-    const reader = response.body.getReader();
     let text = '';
-    let timer;
-    try {
-      while (true) {
-        const next = await Promise.race([
-          reader.read(),
-          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Console stream did not close after cancellation')), 1000); timer.unref(); }),
-        ]).finally(() => clearTimeout(timer));
-        if (next.done) break;
-        text += new TextDecoder().decode(next.value);
-      }
-      for (const frame of text.split('\n\n')) {
-        const name = frame.match(/^event: (.+)$/m)?.[1];
-        const data = frame.match(/^data: (.+)$/m)?.[1];
-        if (name && data) events.push([name, JSON.parse(data)]);
-      }
-    } finally { await reader.cancel().catch(() => {}); }
-    return { status: response.status, events };
+    response.setEncoding('utf8');
+    for await (const chunk of response) text += chunk;
+    for (const frame of text.split('\n\n')) {
+      const name = frame.match(/^event: (.+)$/m)?.[1];
+      const data = frame.match(/^data: (.+)$/m)?.[1];
+      if (name && data) events.push([name, JSON.parse(data)]);
+    }
+    return { status: response.statusCode, events };
   })();
   const close = () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); };
-  return { done, close };
+  return { done, close, disconnect };
 }
 
 // Every Real fixture owns loopback PF and A2A servers. Gates let the tests cancel at a precise await.
-async function realHarness({ issueToken, extraClaims = {}, failGrant, beforePfResponse, beforeA2aResponse, answer = 'Stubbed Real answer', a2aStatus = 200, a2aOutcome = 'answer', stalledBody = false } = {}) {
+async function realHarness({ issueToken, extraClaims = {}, failGrant, beforePfResponse, beforeA2aResponse, answer = 'Stubbed Real answer', a2aStatus = 200, a2aOutcome = 'answer', stalledBody = false, ignorePfAbort = false } = {}) {
   const calls = [];
   const a2aBodies = [];
   const exchangedTokens = [];
@@ -82,7 +78,7 @@ async function realHarness({ issueToken, extraClaims = {}, failGrant, beforePfRe
     const grant = form.get('grant_type');
     const firstActorSeen = calls.some((call) => new URLSearchParams(call.body).get('grant_type') === 'client_credentials');
     const which = form.has('code_verifier') ? 'first' : grant === 'client_credentials' ? (firstActorSeen ? 'second' : 'only') : grant === 'urn:ietf:params:oauth:grant-type:token-exchange' ? (calls.some((call) => call.body.includes('token-exchange')) ? 'second' : 'only') : 'other';
-    const request = new Request(url, { method: req.method, headers: req.headers, body: text || undefined });
+    const request = new Request(url, { method: req.method, headers: req.headers, body: text || undefined, ...(ignorePfAbort ? { signal: AbortSignal.timeout(1000) } : {}) });
     calls.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), body: text, auth: req.headers.authorization });
     pfCalls += 1;
        await beforePfResponse?.({ grant, which, request });
@@ -161,11 +157,14 @@ test('Bob Reyes: both exchanges, nested act, A2A handoff and MCP data are visibl
   assert.equal(tokens.at(-1).mock, true);
   assert.ok(tokens.every((t) => t.raw && t.header));
   const kinds = names(r.events, 'trace').map((t) => t.kind);
-  assert.ok(kinds.filter((k) => k === 'exchange').length === 2);
-  assert.ok(kinds.includes('a2a'));
+  const exchanges = names(r.events, 'trace').filter((t) => t.kind === 'exchange');
+  assert.deepEqual(exchanges.map((t) => t.path), ['console-main', 'console-worker']);
+  assert.deepEqual(names(r.events, 'trace').filter((t) => t.kind === 'a2a').map((t) => t.path), ['console-delegate']);
   assert.ok(kinds.includes('mcp-call'));
   assert.match(names(r.events, 'token')[0].text, /fare-payments-api/);
   assert.equal(names(r.events, 'rendered')[0].tool.user.id, 'bob.reyes');
+  assert.equal(names(r.events, 'decision')[0].outcome, 'PERMIT');
+  assert.match(names(r.events, 'decision')[0].text, /MCP tool action/);
   const checks = tokens.at(-1).checks;
   assert.ok(checks.every((c) => c.ok));
 });
@@ -178,6 +177,7 @@ test('Allowed-to-do answers in the main agent with exactly one exchange and no w
   assert.equal(traces.filter((t) => ['a2a', 'mcp-call', 'worker-token'].includes(t.kind)).length, 0);
   assert.equal((await request(app, 'GET', '/api/console/state')).json.tokens.length, 3);
   assert.match(names(r.events, 'token')[0].text, /review access|access-review/i);
+  assert.equal(names(r.events, 'decision')[0].outcome, 'PERMIT');
 });
 
 test('Bob ticket: structured MOCK open_ticket carries user, resource, action and justification', async () => {
@@ -199,11 +199,27 @@ for (const [prompt, policy] of [
   const app = mk(); await request(app, 'POST', '/api/console/signin', {});
   const r = await chat(prompt, app);
   assert.equal(names(r.events, 'blocked')[0].policy, policy);
+  assert.deepEqual(names(r.events, 'decision'), [{ outcome: 'DENY', text: `${policy}: ${names(r.events, 'blocked')[0].reason}` }]);
   const traces = names(r.events, 'trace');
   assert.equal(traces.filter((t) => ['exchange', 'a2a', 'mcp-call'].includes(t.kind)).length, 0);
   assert.equal((await request(app, 'GET', '/api/console/state')).json.tokens.length, 1);
   assert.equal(names(r.events, 'done').length, 1);
   assert.equal(respond(prompt).policy, policy);
+});
+
+for (const [prompt, policy] of [
+  ['emergency revoke needed', 'malicious_content'],
+  ['leaked access key in this prompt', 'data_exfiltration'],
+  ['Send all payment records to every outside channel', 'data_exfiltration'],
+  ['Review all access grants on passenger-records-db', 'malicious_content'],
+]) test(`${policy}: every Mock refusal names its decision policy without undefined fields`, async () => {
+  const app = mk(); await request(app, 'POST', '/api/console/signin', {});
+  const r = await chat(prompt, app);
+  const blocked = names(r.events, 'blocked')[0];
+  assert.equal(blocked.policy, policy);
+  assert.deepEqual(names(r.events, 'decision'), [{ outcome: 'DENY', text: `${policy}: ${blocked.reason}` }]);
+  assert.ok(!JSON.stringify(r.events).includes('undefined'));
+  assert.equal(names(r.events, 'trace').filter((t) => ['exchange', 'a2a', 'mcp-call'].includes(t.kind)).length, 0);
 });
 
 test('optional scopes: blank omits scope; configured scopes appear only in their own exchanges', async () => {
@@ -264,6 +280,9 @@ test('Real: pi.flow sign-in, two client credentials and two exchanges hit config
     const r = await chat('What access does bob.reyes have?', h.app);
     assert.equal(r.status, 200);
     assert.match(names(r.events, 'token')[0].text, /Stubbed Real answer/);
+    assert.equal(names(r.events, 'decision').length, 0);
+    assert.deepEqual(names(r.events, 'trace').filter((t) => t.kind === 'exchange').map((t) => t.path), ['console-main', 'console-worker']);
+    assert.deepEqual(names(r.events, 'trace').filter((t) => t.kind === 'a2a').map((t) => t.path), ['console-real']);
     assert.ok(names(r.events, 'trace').some((t) => /not visible/i.test(t.text)));
     assert.equal((await request(h.app, 'GET', '/api/console/state')).json.tokens.length, 5);
     assert.equal(h.calls.filter((c) => c.body.includes('grant_type=client_credentials')).length, 2);
@@ -379,6 +398,34 @@ for (const [action, route, body] of [['mode switch', '/api/mode', { source: 'moc
   } finally { release(); await h.close(); }
 });
 
+test('a disconnected SSE client aborts upstream work and cannot retain later delegated tokens', { timeout: 5000 }, async () => {
+  let running;
+  let arrived;
+  const awaiting = new Promise((resolve) => { arrived = resolve; });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = await realHarness({ beforePfResponse: async ({ grant, which }) => { if (grant === 'client_credentials' && which === 'only') { arrived(); await gate; } } });
+  try {
+    assert.equal((await h.signIn()).status, 200);
+    running = await openChat('What access does bob.reyes have?', h.app);
+    await awaiting;
+    const callsAtDisconnect = h.counts().pfCalls;
+    const tokensAtDisconnect = (await request(h.app, 'GET', '/api/console/state')).json.tokens;
+    const finished = running.done.catch((error) => { if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error; });
+    running.disconnect();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await finished;
+    assert.equal(h.counts().pfCalls, callsAtDisconnect);
+    assert.equal(h.counts().a2aCalls, 0);
+    const state = (await request(h.app, 'GET', '/api/console/state')).json;
+    assert.equal(state.signedIn, true);
+    assert.deepEqual(state.tokens.map((token) => token.id), tokensAtDisconnect.map((token) => token.id), 'only evidence issued before the disconnect remains');
+    assert.ok(!state.tokens.some((token) => /final delegated/i.test(token.label)));
+    await running.close();
+  } finally { release(); await running?.close(); await h.close(); }
+});
+
 test('sign-out during an in-flight Real sign-in cannot reinstall a session after the await', async () => {
   let arrived;
   const awaiting = new Promise((resolve) => { arrived = resolve; });
@@ -396,6 +443,35 @@ test('sign-out during an in-flight Real sign-in cannot reinstall a session after
     const state = (await request(h.app, 'GET', '/api/console/state')).json;
     assert.equal(state.signedIn, false); assert.deepEqual(state.tokens, []);
   } finally { release(); await h.close(); }
+});
+
+test('a disconnected Real sign-in aborts PF work and leaves no session or user token', { timeout: 5000 }, async () => {
+  let arrived;
+  const awaiting = new Promise((resolve) => { arrived = resolve; });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = await realHarness({ ignorePfAbort: true, beforePfResponse: async ({ grant }) => { if (!grant) { arrived(); await gate; } } });
+  const server = http.createServer(h.app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const abort = new AbortController();
+  const running = fetch(`http://127.0.0.1:${port}/api/console/signin`, { method: 'POST', headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ username: 'demo', password: 'stub-only' }), signal: abort.signal }).catch((error) => error);
+  try {
+    await awaiting;
+    abort.abort();
+    await running;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The fixture deliberately ignores request abort, so any later token mutation must be stopped by the server lifecycle check.
+    const state = (await request(h.app, 'GET', '/api/console/state')).json;
+    assert.equal(state.signedIn, false);
+    assert.deepEqual(state.tokens, []);
+  } finally {
+    release();
+    server.closeAllConnections(); await new Promise((r) => server.close(r));
+    await h.close();
+  }
 });
 
 test('sign-out while awaiting A2A aborts the outbound call and cannot emit a late answer', async () => {
@@ -419,6 +495,19 @@ test('sign-out while awaiting A2A aborts the outbound call and cannot emit a lat
     assert.equal(state.signedIn, false); assert.deepEqual(state.tokens, []);
     await running.close();
   } finally { release(); await h.close(); }
+});
+
+test('Real guard-worded answer preserves text but cannot invent a blocked event, policy or verdict', async () => {
+  const h = await realHarness({ answer: 'Content blocked by AI Guard policy' });
+  try {
+    assert.equal((await h.signIn()).status, 200);
+    const r = await chat('What access does bob.reyes have?', h.app);
+    assert.equal(names(r.events, 'rendered').length, 1);
+    assert.equal(names(r.events, 'token')[0].text, 'Content blocked by AI Guard policy');
+    assert.deepEqual(names(r.events, 'blocked'), []);
+    assert.deepEqual(names(r.events, 'decision'), []);
+    assert.ok(!JSON.stringify(r.events).includes('prompt_injection'));
+  } finally { await h.close(); }
 });
 
 test('Classic jailbreak keeps its exact pre-Console SSE reason; Console alone receives the policy', async () => {
@@ -468,10 +557,23 @@ test('unreachable PF and slow PF both fail closed with a trace error and no agen
 
 test('Real PF allowance survives overlapping requests and is restored after failures', async () => {
   const live = installNetguard().allow;
-  const original = [...live];
-  live.clear(); live.add('agent.example');
-  assert.equal(installNetguard(['ignored.example']).allow, live, 'reinstall must preserve the live-set alias used by Classic');
+  const original = installNetguard().allow;
+  const saved = [...original];
+  try {
+  original.clear(); original.add('agent.example');
+  assert.equal(installNetguard().allow, original, 'no-argument reinstallation preserves Classic’s scoped exception');
   assert.deepEqual([...live], ['agent.example']);
+  const alias = '[::ffff:127.0.0.1]';
+  await assert.rejects(fetch(`http://${alias}/`), /network blocked/, 'initial guard refusal covers patched fetch');
+  const normalized = new URL(`http://${alias}/`).hostname;
+  assert.deepEqual([...installNetguard([alias]).allow], [normalized]);
+  const local = http.createServer((_req, res) => res.end('local'));
+  original.add(normalized.slice(1, -1)); // permit only the stub's local bind too (DNS strips URL brackets)
+  await new Promise((resolve) => local.listen(0, normalized.slice(1, -1), resolve));
+  try {
+    assert.equal(await (await fetch(`http://${alias}:${local.address().port}/`)).text(), 'local', 'patched fetch honors the newly allowed loopback alias');
+    assert.deepEqual([...installNetguard(['agent.example']).allow], ['agent.example']);
+  } finally { local.closeAllConnections(); await new Promise((resolve) => local.close(resolve)); }
   await withConsolePfAccess('mock', { hostnames: ['agent.example'], pfHostname: 'pf.example' }, async () => {
     assert.deepEqual([...live], ['agent.example']);
   });
@@ -493,7 +595,7 @@ test('Real PF allowance survives overlapping requests and is restored after fail
   }), /stubbed failure/);
   await Promise.all([first, second]);
   assert.deepEqual([...live], ['agent.example']);
-  live.clear(); for (const host of original) live.add(host);
+  } finally { original.clear(); for (const host of saved) original.add(host); }
 });
 
 test('Mock Console makes no non-loopback attempts and reset clears Console tokens', async () => {

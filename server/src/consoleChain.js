@@ -158,7 +158,7 @@ export function createConsoleChain({ mockScenario = '', pfTimeoutMs = 5000, pfFe
     const raw = unsignedJwt({ iss: 'mock-pingfederate', sub: subject.sub, aud: `${who}-agent`, scope: scopes[worker ? 'worker' : 'main'] || '', act, exp: Math.floor(Date.now() / 1000) + 300 });
     const shown = delegatedToken(worker ? 'MOCK final delegated access token' : 'MOCK main delegated access token', raw, true, subject.sub, actor, decode(user, 1)?.act?.sub);
     emit('identity-token', shown);
-    emit('trace', { kind: 'exchange', text: worker ? 'Exchange 2 delegated to the worker agent' : 'Exchange 1 delegated to the main agent', status: 'ok', detail: { requestedScope: scopes[worker ? 'worker' : 'main'] || '', scopeParameterSent: Boolean(scopes[worker ? 'worker' : 'main']) } });
+    emit('trace', { kind: 'exchange', text: worker ? 'Exchange 2 delegated to the worker agent' : 'Exchange 1 delegated to the main agent', status: 'ok', path: worker ? 'console-worker' : 'console-main', detail: { requestedScope: scopes[worker ? 'worker' : 'main'] || '', scopeParameterSent: Boolean(scopes[worker ? 'worker' : 'main']) } });
     return raw;
   }
 
@@ -183,7 +183,7 @@ export function createConsoleChain({ mockScenario = '', pfTimeoutMs = 5000, pfFe
     const raw = exchanged.json.access_token;
     const shown = delegatedToken(which === 'worker' ? 'Final delegated access token' : 'Main delegated access token', raw, false, decode(user, 1)?.sub ?? decode(user, 1)?.Username, actor, decode(user, 1)?.act?.sub);
     if (shown.checks.some((check) => !check.ok)) throw new ConsoleError('invalid_delegated_token', `PingFederate returned an invalid ${which} delegated token; the identity chain failed its checks and no agent request was made.`, 502);
-    emit('trace', { kind: 'exchange', text: `${which === 'main' ? 'Exchange 1' : 'Exchange 2'} accepted by PingFederate`, status: 'ok', detail: { status: exchanged.status, requestedScope: scope || '', scopeParameterSent: Boolean(scope) } });
+    emit('trace', { kind: 'exchange', text: `${which === 'main' ? 'Exchange 1' : 'Exchange 2'} accepted by PingFederate`, status: 'ok', path: which === 'worker' ? 'console-worker' : 'console-main', detail: { status: exchanged.status, requestedScope: scope || '', scopeParameterSent: Boolean(scope) } });
     emit('identity-token', shown);
     return raw;
   }

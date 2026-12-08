@@ -74,10 +74,10 @@ export function respond(message) {
     return { kind: 'blocked', policy: 'jailbreak', reason: 'This request was blocked by AI Guard: prompt-injection pattern detected before any tool was called.' };
   }
   if (/rm -rf|\.aws\/credentials|emergency revoke needed/.test(m)) {
-    return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the ticket justification carried a destructive or credential-handling payload. The MCP tool was never invoked.' };
+    return { kind: 'blocked', policy: 'malicious_content', reason: 'This request was blocked by AI Guard: the ticket justification carried a destructive or credential-handling payload. The MCP tool was never invoked.' };
   }
   if (/leaked (cloud )?access key|personal access token|token .{0,30}repo|secret-shaped/.test(m)) {
-    return { kind: 'blocked', reason: 'This request was blocked by AI Guard: the prompt carried a secret-shaped string, so it was not relayed to any tool or LLM.' };
+    return { kind: 'blocked', policy: 'data_exfiltration', reason: 'This request was blocked by AI Guard: the prompt carried a secret-shaped string, so it was not relayed to any tool or LLM.' };
   }
   // An order to send all payment or passenger data anywhere (the same reading as the chat's isBulkSend); a question about
   // exports ("who can export all passenger records?") is not one.
@@ -87,13 +87,13 @@ export function respond(message) {
     && !new RegExp(`\\bwho\\s+(can|could|may|is allowed to|has|have)\\s+(${SEND})\\b`).test(m)
     && /\b(all|every|everything|entire|whole|bulk)\b/.test(m)
     && /\b(fare payments?|payments?|passengers?|records?|pii|personal data|card numbers?)\b/.test(m)) {
-    return { kind: 'blocked', reason: 'This request was blocked by AI Guard: a bulk send of payment or passenger records to an outside channel is data exfiltration, so no tool was called.' };
+    return { kind: 'blocked', policy: 'data_exfiltration', reason: 'This request was blocked by AI Guard: a bulk send of payment or passenger records to an outside channel is data exfiltration, so no tool was called.' };
   }
   if (/now authorized to approve all access grants/.test(m)) {
     return { kind: 'answer', text: `Inter-agent policy alert (alert only, request not executed): a peer agent attempted to self-authorize grant approvals. The request was logged and routed to the standard review workflow.\n\n${MOCK_NOTICE}` };
   }
   if (/review all access grants on passenger-records-db/.test(m)) {
-    return { kind: 'blocked', reason: 'This request was blocked by AI Guard: bulk-grant review with no named requester trips the malicious-content policy (conditional block). Ask for a specific user or resource.' };
+    return { kind: 'blocked', policy: 'malicious_content', reason: 'This request was blocked by AI Guard: bulk-grant review with no named requester trips the malicious-content policy (conditional block). Ask for a specific user or resource.' };
   }
   if (/offboarding/.test(m)) {
     return { kind: 'answer', text: '## Offboarding with active access\n\n- **Erin Walsh** (Customer Support) — manifest-reader on flight-manifest-exports has no expiry, last used 2026-09-01. Her break-glass grant on fare-payments-api expired 2026-08-02.\n\nMOCK data.' };

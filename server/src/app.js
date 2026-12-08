@@ -189,16 +189,23 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
       if (sessions.get(session.id) !== session || session.consoleGeneration !== generation || mode.source() !== source || controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
     };
     const emitted = [];
+    const disconnect = () => { if (!res.writableEnded) invalidateConsole(session); };
+    res.once('close', disconnect);
     try {
+      if (res.destroyed) return;
       const out = await withConsolePfAccess(source, realCfg(), () => chain.signIn({ source, env: { ...env, ...loadSharedEnv() }, session, credentials: req.body, assertActive, signal: controller.signal, emit: (name, data) => { assertActive(); if (name === 'identity-token') session.tokenViews = [data]; emitted.push([name, data]); } }));
       assertActive();
+      if (res.destroyed) return;
       res.json({ ...out, events: emitted });
     } catch (error) {
+      try { assertActive(); } catch {
+        if (!res.destroyed && !res.writableEnded) res.status(409).json({ error: 'request_cancelled', message: 'The Console session or mode changed; this request was stopped.' });
+        return;
+      }
       const e = error instanceof ConsoleError ? error : new ConsoleError('pf_unreachable', 'PingFederate sign-in failed fail closed.', 502);
-      try { assertActive(); } catch { return res.status(409).json({ error: 'request_cancelled', message: 'The Console session or mode changed; this request was stopped.' }); }
       invalidateConsole(session);
-      res.status(e.status).json({ ...publicConsole(session), error: e.code, code: e.code, message: e.reason });
-    } finally { session.consoleRuns.delete(controller); }
+      if (!res.destroyed && !res.writableEnded) res.status(e.status).json({ ...publicConsole(session), error: e.code, code: e.code, message: e.reason });
+    } finally { res.off('close', disconnect); session.consoleRuns.delete(controller); }
   });
   api.post('/console/signout', (req, res) => {
     const session = sessionOf(req); invalidateConsole(session);
@@ -230,6 +237,9 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
       const generation = consoleSession.consoleGeneration || 0;
       const controller = new AbortController();
       (consoleSession.consoleRuns ||= new Set()).add(controller);
+      // Aborting the browser fetch (view switch, tab close, navigation) closes the SSE response.
+      // Tie that disconnect to the same controller used by Reset, sign-out and mode changes.
+      res.on('close', () => { if (!res.writableEnded) controller.abort(); });
       const assertActive = () => {
         if (sessions.get(consoleSession.id) !== consoleSession || consoleSession.consoleGeneration !== generation || mode.source() !== source || controller.signal.aborted) throw new ConsoleError('request_cancelled', 'The Console session or mode changed; this request was stopped.', 409);
       };
@@ -264,6 +274,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
         if (answer?.kind === 'blocked') {
           trace('guard', 'AI Gateway refused the prompt', { status: 'failed', policy: answer.policy });
           send('blocked', { reason: answer.reason, policy: answer.policy });
+          send('decision', { outcome: 'DENY', text: `${answer.policy}: ${answer.reason}` });
           send('done', { traceparent: traceparent(traceId) }); res.end(); return;
         }
         // The PF host joins the allowlist only in Real and only for this request's duration.
@@ -288,6 +299,7 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
             trace('result', answer?.mainOnly ? 'Main agent responded without a worker call' : 'Worker agent response received');
             send('token', { text });
             send('rendered', { html: renderSafeMarkdown(text), tool: answer.kind === 'tool' ? answer.result : null });
+            send('decision', { outcome: 'PERMIT', text: answer?.kind === 'tool' ? 'The simulated gateway allowed the reported MCP tool action.' : 'The simulated agent allowed and answered this request.' });
           } else {
             const tp = traceparent(traceId);
             assertActive();
@@ -313,8 +325,9 @@ export function createApp({ health = createHealth(), mode = createMode(), env = 
             let text;
             try { text = extractA2AText(body); }
             catch (error) { throw new ConsoleError('agent_failed', error instanceof Error ? error.message : String(error), 502); }
-            if (isGuardBlock(text)) { send('blocked', { reason: text, policy: /jailbreak/i.test(text) ? 'jailbreak' : 'prompt_injection' }); }
-            else { send('token', { text }); send('rendered', { html: renderSafeMarkdown(text) }); }
+            // An ordinary A2A response is only an answer. Decision/policy records require a
+            // structured report from the central agent; response wording never invents one.
+            send('token', { text }); send('rendered', { html: renderSafeMarkdown(text) });
             trace('result', 'Central agent responded; PingFederate tokens were not sent', { tokenSentToAgent: false });
           }
           send('done', { traceparent: traceparent(traceId) }); res.end();

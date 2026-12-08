@@ -40,9 +40,10 @@
     { "id": "gww-llmw", "from": "gw-worker", "to": "llm-worker", "label": "approved model call" }
   ],
   "paths": [
-    { "id": "console-main", "label": "Main agent and exchange 1", "hops": ["user", "portal", "idp", "main", "gw-main", "llm-main"] },
+    { "id": "console-main", "label": "Main agent and exchange 1", "hops": ["user", "portal", "idp", "main"] },
     { "id": "console-worker", "label": "Worker and exchange 2", "hops": ["idp", "worker"] },
     { "id": "console-delegate", "label": "A2A delegation", "hops": ["main", "gw-a2a", "worker"] },
+    { "id": "console-real", "label": "Outbound central A2A handoff (internal hops not visible)", "hops": ["main", "gw-a2a"] },
     { "id": "console-mcp", "label": "MCP tool call", "hops": ["worker", "gw-mcp", "mcp"] },
     { "id": "console-blocked", "label": "Prompt refused", "hops": ["main", "gw-main"] }
   ]

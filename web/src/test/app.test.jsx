@@ -5,7 +5,7 @@ import React from "react";
 import App, { MODE_LINES } from "../App.jsx";
 import ModeToggle from "../components/ModeToggle.jsx";
 import { setJsonView } from "../components/JsonPane.jsx";
-import { chatStream, mcpCall, requestModeSwitch, getCatalog, getInfo, getConsoleState, resetServer } from "../lib/api.js";
+import { chatStream, mcpCall, requestModeSwitch, getCatalog, getInfo, getConsoleState, consoleSignIn, resetServer } from "../lib/api.js";
 import { AIRLINE } from "../../../server/src/brand/airlineBrand.js";
 import { SCENARIOS } from "../../../server/src/stories.js";
 
@@ -97,6 +97,41 @@ test("End to End defaults to Console; explicit hash wins, chosen Classic survive
   render(<App />);
   expect(await screen.findByTestId("chat-input")).toBeInTheDocument();
   expect(localStorage.getItem("gws.view")).toBe("console");
+});
+
+test("switching from Console to Classic aborts its inflight request without a replay", async () => {
+  window.location.hash = "#/end-to-end?view=console";
+  vi.mocked(chatStream).mockImplementation(async (_message, _emit, signal) => new Promise((resolve) => {
+    signal.addEventListener("abort", resolve, { once: true });
+  }));
+  render(<App />);
+  await screen.findByRole("heading", { name: "Console" });
+  await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("button", { name: "Sign out" });
+  await userEvent.type(screen.getByLabelText("Console message"), "What access does bob.reyes have?");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(chatStream).toHaveBeenCalledTimes(1));
+  await userEvent.click(screen.getByRole("button", { name: "Classic", exact: true }));
+  await screen.findByTestId("chat-input");
+  const signal = vi.mocked(chatStream).mock.calls[0][2];
+  expect(signal.aborted).toBe(true);
+  expect(chatStream).toHaveBeenCalledTimes(1);
+});
+
+test("switching from Console to Classic aborts sign-in and discards its late token result", async () => {
+  window.location.hash = "#/end-to-end?view=console";
+  vi.mocked(consoleSignIn).mockImplementationOnce(async (_credentials, signal) => new Promise((resolve) => {
+    signal.addEventListener("abort", () => resolve({ signedIn: true, token: { id: "stale-user", raw: "stale", checks: [] } }), { once: true });
+  }));
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(consoleSignIn).toHaveBeenCalledTimes(1));
+  await userEvent.click(screen.getByRole("button", { name: "Classic", exact: true }));
+  expect(vi.mocked(consoleSignIn).mock.calls[0][1].aborted).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Console", exact: true }));
+  expect(await screen.findByText("Sign-in required")).toBeInTheDocument();
+  expect(screen.getByTestId("console-empty-tokens")).toBeInTheDocument();
+  expect(screen.queryByText("stale-user")).not.toBeInTheDocument();
 });
 
 test("changing mode mid-turn unmounts Console so its inflight request is cancelled", async () => {
@@ -322,6 +357,7 @@ test("grant rows render Expired / Never used / Active tags", async () => {
 });
 
 test("default story: the greeting names the airline's assistant (a fictional airline); no scenario in the catalog leaves a plain assistant", async () => {
+  window.location.hash = "#/end-to-end?view=classic"; // earlier tests leave another tab selected; Console is the default
   vi.mocked(getCatalog).mockResolvedValueOnce({ ...CATALOG, scenario: SCENARIOS.airlines });
   const { unmount } = render(<App />);
   await screen.findByTestId("mode-badge");

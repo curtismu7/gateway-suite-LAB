@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import FlowDiagram from "../components/FlowDiagram.jsx";
 import FloatingDialog from "../floating-dialog/FloatingDialog.jsx";
 import Json from "../components/JsonPane.jsx";
+import Decision from "../agent-run/Decision.jsx";
 import { chatStream, consoleSignIn, consoleSignOut, getConsoleState, getDiagram } from "../lib/api.js";
 import { humanToolResult, HOT_KEYS } from "./PersonalAgentTab.jsx";
 import "./console.css";
@@ -66,6 +67,7 @@ export default function ConsoleTab({ catalog, source }) {
   const [submission, setSubmission] = useState("send");
   const [tool, setTool] = useState(null);
   const [blocked, setBlocked] = useState(null);
+  const [decision, setDecision] = useState(null);
   const [error, setError] = useState("");
   const [activePath, setActivePath] = useState("");
   const [speed, setSpeed] = useState(1);
@@ -89,7 +91,7 @@ export default function ConsoleTab({ catalog, source }) {
     if (id === epoch.current) applyState(state);
     return state;
   };
-  const clearTurn = () => { setError(""); setBlocked(null); setActivePath(""); setAnswer(null); setQuestion(""); setTool(null); setTraces([]); setVisibleCount(0); setRecordedCount(0); setConsoleComplete(false); };
+  const clearTurn = () => { setError(""); setBlocked(null); setDecision(null); setActivePath(""); setAnswer(null); setQuestion(""); setTool(null); setTraces([]); setVisibleCount(0); setRecordedCount(0); setConsoleComplete(false); };
   const unavailableReal = source === "real" && missingPf.length > 0;
   useEffect(() => {
     invalidate(); setBusy(false); clearTurn();
@@ -101,9 +103,10 @@ export default function ConsoleTab({ catalog, source }) {
   const signIn = async () => {
     if (busyRef.current || unavailableReal) return;
     const id = ++epoch.current; abortRef.current?.abort();
+    const abort = new AbortController(); abortRef.current = abort;
     busyRef.current = true; setBusy(true); clearTurn();
     try {
-      const result = await consoleSignIn(source === "real" ? credentials : {});
+      const result = await consoleSignIn(source === "real" ? credentials : {}, abort.signal);
       if (id === epoch.current) { applyState(result); setCredentials({ username: "", password: "" }); }
     } catch (e) { if (id === epoch.current) setError(e.message); }
     finally { if (id === epoch.current) { busyRef.current = false; setBusy(false); } }
@@ -132,13 +135,15 @@ export default function ConsoleTab({ catalog, source }) {
     let turnAnswer = null;
     let turnTool = null;
     let turnBlocked = null;
+    let turnDecision = null;
+    let turnDone = false;
     let turnError = "";
     try {
       await chatStream(text, (name, payload) => {
         if (id !== epoch.current) return;
         if (name === "trace") {
           list.push(payload); setTraces([...list]); setRecordedCount(list.length);
-          const path = payload.path || (payload.kind === "exchange" ? (list.filter((t) => t.kind === "exchange").length === 1 ? "console-main" : "console-worker") : payload.kind === "mcp-call" || payload.kind === "mcp-result" ? "console-mcp" : "");
+          const path = payload.path || (payload.kind === "mcp-call" || payload.kind === "mcp-result" ? "console-mcp" : "");
           if (path) list[list.length - 1].path = path;
         } else if (name === "identity-token") {
           const index = turnTokens.findIndex((item) => item.id === payload.id);
@@ -146,6 +151,8 @@ export default function ConsoleTab({ catalog, source }) {
         } else if (name === "token") turnAnswer = (turnAnswer || "") + (payload.text || "");
         else if (name === "rendered") { turnAnswer = payload.html || ""; turnTool = payload.tool || null; }
         else if (name === "blocked") turnBlocked = payload;
+        else if (name === "decision") turnDecision = payload;
+        else if (name === "done") turnDone = true;
         else if (name === "error") turnError = payload.reason || "Console request failed.";
       }, abort.signal, { console: true, scopes });
       const state = id === epoch.current ? await load() : null;
@@ -155,6 +162,7 @@ export default function ConsoleTab({ catalog, source }) {
         if (state?.tokens) tokensRef.current = state.tokens;
         if (state?.missingPf) setMissingPf(state.missingPf);
         setTokens([...tokensRef.current]); setAnswer(turnAnswer); setTool(turnTool);
+        setDecision(turnDone && !turnError ? turnDecision : null);
         setBlocked(turnBlocked); setActivePath(turnBlocked ? "console-blocked" : []);
         if (turnError) setError(turnError);
       }
@@ -190,6 +198,8 @@ export default function ConsoleTab({ catalog, source }) {
     setActivePath([...new Set(traces.slice(0, nextCount).map((trace) => trace.path).filter(Boolean))]);
     if (all || nextCount >= recordedCount) setStepping(false);
   };
+  const verdictVisible = decision && consoleComplete && (submission === "send" || !stepping);
+  const supporting = (label, children, testId) => <details className="console-support" data-testid={testId}><summary><span>{label}</span><span className="console-support__hint">Show supporting evidence</span></summary><div className="console-support__body">{children}</div></details>;
 
   return (
     <section aria-labelledby="console-title" className="console-view">
@@ -204,14 +214,16 @@ export default function ConsoleTab({ catalog, source }) {
         <button type="button" className="btn small" disabled={unavailableReal || (!signedIn && busy && !signedInRef.current)} onClick={signedIn ? reset : signIn}>{signedIn ? "Sign out" : "Sign in"}</button>
         <span className="chip" data-state={signedIn ? "ok" : "warn"}>{signedIn ? "Signed in" : "Sign-in required"}</span>
       </div>
-      <section className="console-flow-card" aria-label="Request flow"><div className="console-card-label">Request flow</div><p className="muted">Green shows the request path revealed in Trace. Hover or focus a hop for its purpose.</p>{blocked && <p className="alert console-blocked" role="alert"><strong>{blocked.policy}</strong>: {blocked.reason}</p>}<FlowDiagram diagram={diagram} activePath={activePath} blocked={Boolean(blocked)} speed={speed} syncEdges /></section>
       {error && <p className="alert" role="alert">{error}</p>}
-      <div className="flow-controls"><label className="field-inline">Simulate speed<select aria-label="Simulate speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option></select></label></div>
       <div className="console-grid">
-        <aside className="card console-prompts" aria-label="Preset prompts"><h3>Preset prompts</h3><div className="console-card-body"><label className="field-inline">Prompt category<select aria-label="Prompt category" value={category} onChange={(e) => setCategory(e.target.value)}>{(catalog?.prompts || []).map((c) => <option value={c.key} key={c.key}>{c.label}</option>)}</select></label><div className="prompt-list">{promptChoices.map((prompt) => <button className="btn small prompt-choice" type="button" key={prompt} disabled={busy || unavailableReal} title="Put this prompt in Chat; choose Send or Step to run it" onClick={() => setMessage(prompt)}>{prompt}</button>)}</div></div></aside>
-        <section className="card console-chat" aria-label="Console conversation"><h3>Chat</h3><div className="chat-messages">{!question && <p className="muted console-empty-chat">Ask an end-to-end access question or choose a preset prompt.</p>}{question && <p className="console-question">{question}</p>}{answer && <div className="turn turn-agent"><div className="md" data-testid="console-answer" dangerouslySetInnerHTML={{ __html: answer }} />{tool && <div className="tool-cards" dangerouslySetInnerHTML={{ __html: humanToolResult(tool) || "" }} />}</div>}</div>{!busy && recordedCount > 0 && submission === "step" && <div className="console-stepbar"><span>{stepping && shownCount < recordedCount ? `Step ${shownCount + 1} of ${recordedCount}` : `${shownCount} of ${recordedCount} trace entries shown`}</span><button type="button" className="btn small primary" disabled={busy || !stepping || visibleCount >= recordedCount} onClick={() => reveal(false)}>Next step</button><button type="button" className="btn small" disabled={busy || !stepping || visibleCount >= recordedCount} onClick={() => reveal(true)}>Run to end</button></div>}<form className="composer" onSubmit={(e) => { e.preventDefault(); run(message, "send"); }}><textarea aria-label="Console message" rows={1} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Ask an end-to-end access question…" /><button className="btn primary" type="submit" disabled={busy || !signedIn || unavailableReal || !message.trim()}>Send</button><button className="btn" type="button" disabled={busy || !signedIn || unavailableReal || !message.trim()} onClick={() => run(message, "step")}>Step</button></form></section>
-        <aside className="card console-trace" aria-label="Console trace"><div className="console-card-head"><h3>Trace</h3><button type="button" className="btn small" onClick={() => { setTraces([]); setVisibleCount(0); setRecordedCount(0); setConsoleComplete(false); setActivePath(""); }}>Clear</button></div><div className="trace-list"><div className="console-card-body">{shown.map((trace, index) => <TraceRow trace={trace} index={index} key={`${trace.tp || trace.text}-${index}`} />)}{!shown.length && <p className="muted" data-testid="console-empty-trace">{busy ? "Turn recording; use Next step after it completes." : recordedCount && stepping ? "No trace entries shown. Choose Next step or Run to end." : consoleComplete ? "No trace entries were recorded." : "No trace entries yet."}</p>}</div></div></aside>
-        <aside className="card console-tokens" aria-label="Active Tokens"><h3>Active Tokens <span className="muted">{tokens.length}</span></h3><div className="console-card-body">{tokens.map((item) => <TokenRow item={item} key={item.id} />)}{!tokens.length && <p className="muted" data-testid="console-empty-tokens">Sign in to see the user token. Actor and delegated tokens appear after a turn.</p>}</div></aside>
+        <section className="card console-chat" aria-label="Agent"><h3>Agent</h3><div className="chat-messages">{!question && <p className="muted console-empty-chat">Ask an end-to-end access question or choose a preset prompt.</p>}{question && <p className="console-question">{question}</p>}{answer && <div className="turn turn-agent"><div className="md" data-testid="console-answer" dangerouslySetInnerHTML={{ __html: answer }} />{tool && <div className="tool-cards" dangerouslySetInnerHTML={{ __html: humanToolResult(tool) || "" }} />}</div>}</div>{!busy && recordedCount > 0 && submission === "step" && <div className="console-stepbar"><span>{stepping && shownCount < recordedCount ? `Step ${shownCount + 1} of ${recordedCount}` : `${shownCount} of ${recordedCount} trace entries shown`}</span><button type="button" className="btn small primary" disabled={busy || !stepping || visibleCount >= recordedCount} onClick={() => reveal(false)}>Next step</button><button type="button" className="btn small" disabled={busy || !stepping || visibleCount >= recordedCount} onClick={() => reveal(true)}>Run to end</button></div>}<form className="composer" onSubmit={(e) => { e.preventDefault(); run(message, "send"); }}><textarea aria-label="Console message" rows={1} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Ask an end-to-end access question…" /><button className="btn primary" type="submit" disabled={busy || !signedIn || unavailableReal || !message.trim()}>Send</button><button className="btn" type="button" disabled={busy || !signedIn || unavailableReal || !message.trim()} onClick={() => run(message, "step")}>Step</button></form></section>
+        <section className="card console-decision" aria-labelledby="console-decision-title"><h3 id="console-decision-title">Decision</h3><div className="console-decision__body">{verdictVisible ? <Decision decision={decision} /> : <div className="console-decision-empty" data-testid="console-no-decision"><span className="console-decision-empty__mark" aria-hidden="true">—</span><h4>No decision yet</h4><p className="muted">{decision && submission === "step" && stepping ? "The run reported an outcome. Reveal the activity first, then show its decision." : "The decision appears only when the run reports one. No outcome is inferred from an answer."}</p></div>}</div></section>
+      </div>
+      <div className="console-supporting" aria-label="Supporting Console evidence">
+        {supporting("Preset prompts", <><label className="field-inline">Prompt category<select aria-label="Prompt category" value={category} onChange={(e) => setCategory(e.target.value)}>{(catalog?.prompts || []).map((c) => <option value={c.key} key={c.key}>{c.label}</option>)}</select></label><div className="prompt-list">{promptChoices.map((prompt) => <button className="btn small prompt-choice" type="button" key={prompt} disabled={busy || unavailableReal} title="Put this prompt in Chat; choose Send or Step to run it" onClick={() => setMessage(prompt)}>{prompt}</button>)}</div></>, "console-prompt-panel")}
+        {supporting("Agent activity", <><div className="console-card-head"><p className="muted">Only hops already revealed in this turn are shown.</p><button type="button" className="btn small" onClick={() => { setTraces([]); setVisibleCount(0); setRecordedCount(0); setConsoleComplete(false); setActivePath(""); }}>Clear</button></div><div className="trace-list"><div className="console-card-body">{shown.map((trace, index) => <TraceRow trace={trace} index={index} key={`${trace.tp || trace.text}-${index}`} />)}{!shown.length && <p className="muted" data-testid="console-empty-trace">{busy ? "Turn recording; use Next step after it completes." : recordedCount && stepping ? "No trace entries shown. Choose Next step or Run to end." : consoleComplete ? "No trace entries were recorded." : "No trace entries yet."}</p>}</div></div></>, "console-activity-panel")}
+        {supporting("Token chain", <div className="console-card-body">{tokens.map((item) => <TokenRow item={item} key={item.id} />)}{!tokens.length && <p className="muted" data-testid="console-empty-tokens">Sign in to see the user token. Actor and delegated tokens appear after a turn.</p>}</div>, "console-token-panel")}
+        {supporting("Request flow", <><p className="muted">Green shows the request path revealed in Agent activity. The diagram is optional supporting evidence.</p>{blocked && <p className="alert console-blocked" role="alert"><strong>{blocked.policy}</strong>: {blocked.reason}</p>}<FlowDiagram diagram={diagram} activePath={activePath} blocked={Boolean(blocked)} speed={speed} syncEdges /><div className="flow-controls"><label className="field-inline">Simulate speed<select aria-label="Simulate speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option></select></label></div></>, "console-flow-panel")}
       </div>
       <FloatingDialog isOpen={settings} onClose={() => setSettings(false)} title="Console token-exchange settings" className="console-dialog" defaultWidth={520} defaultHeight={430} disablePopOut>
         <p className="muted">Optional requested scopes. Client ids and secrets stay in the server environment.</p>

@@ -45,12 +45,18 @@ async function open() {
   render(<ConsoleTab catalog={CATALOG} source="mock" />);
   await screen.findByRole("button", { name: "Sign in" });
 }
+async function revealPanel(testId) {
+  const panel = screen.getByTestId(testId);
+  if (!panel.open) await userEvent.click(within(panel).getByText(/Show supporting evidence/));
+}
 async function signIn() {
   await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  await screen.findByText(/MOCK user access token/);
+  await screen.findByText("Signed in");
+  await revealPanel("console-token-panel");
 }
 async function submit(prompt, step = false) {
   if (step) {
+    await revealPanel("console-prompt-panel");
     await userEvent.click(screen.getByRole("button", { name: prompt, exact: true }));
     expect(screen.getByLabelText("Console message")).toHaveValue(prompt);
     expect(chatStream).not.toHaveBeenCalled();
@@ -59,9 +65,10 @@ async function submit(prompt, step = false) {
 }
 async function runBob(step = false) {
   vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
-    for (const trace of traces) emit("trace", trace);
+    for (const trace of traces) emit("trace", { ...trace });
     emit("token", { text: "Bob has fare-payments-api deploy access." });
     emit("rendered", { html: "<p>Bob has fare-payments-api deploy access.</p>", tool: { user: { id: "bob.reyes" }, entitlements: [{ resource: "fare-payments-api", role: "deploy" }] } });
+    emit("decision", { outcome: "PERMIT", text: "The simulated gateway allowed the reported MCP tool action." });
     emit("done", {});
   });
   tokens = [userToken, finalToken];
@@ -89,15 +96,22 @@ function measureDiagram() {
   });
 }
 
-test("asynchronously loaded diagram installs its rendered edge", async () => {
+test("asynchronously loaded diagram installs its rendered edge only in collapsed supporting evidence", async () => {
   measureDiagram();
   await open();
+  expect(document.querySelector(".console-flow-card")).not.toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Agent" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Decision" })).toBeInTheDocument();
+  for (const id of ["console-prompt-panel", "console-activity-panel", "console-token-panel", "console-flow-panel"]) expect(screen.getByTestId(id)).not.toHaveAttribute("open");
+  await revealPanel("console-flow-panel");
   await waitFor(() => expect(document.querySelector('.react-flow__edge[data-id="a"] .react-flow__edge-path')).toBeInTheDocument());
 });
 
 test("Bob starter sends once, shows his resource, two exchanges, nested act, and pop-out detail", async () => {
   measureDiagram();
   await open(); await signIn(); await runBob();
+  await revealPanel("console-flow-panel");
+  await revealPanel("console-activity-panel");
   expect(vi.mocked(chatStream).mock.calls[0][3]).toEqual({ console: true, scopes: { main: "", worker: "" } });
   expect(await screen.findByTestId("console-answer")).toHaveTextContent("fare-payments-api");
   expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "console-main console-worker console-delegate console-mcp");
@@ -116,6 +130,7 @@ test("Bob starter sends once, shows his resource, two exchanges, nested act, and
 
 test("main-agent capability answer has one exchange and no worker/MCP", async () => {
   await open(); await signIn();
+  await revealPanel("console-activity-panel");
   vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
     emit("trace", traces[0]); emit("trace", traces[1]);
     emit("token", { text: "I can review access." }); emit("rendered", { html: "<p>I can review access.</p>" }); emit("done", {});
@@ -135,8 +150,11 @@ for (const [category, prompt, policy] of [
   vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
     const record = (name, payload) => { events.push([name, payload]); emit(name, payload); };
     record("trace", { kind: "guard", text: "AI Gateway refused the prompt", status: "failed" });
-    record("blocked", { reason: "Refused before agent work", policy }); record("done", {});
+    record("blocked", { reason: "Refused before agent work", policy }); record("decision", { outcome: "DENY", text: `${policy}: Refused before agent work` }); record("done", {});
   });
+  await revealPanel("console-prompt-panel");
+  await revealPanel("console-flow-panel");
+  await revealPanel("console-activity-panel");
   await userEvent.selectOptions(screen.getByLabelText("Prompt category"), category);
   await submit(prompt);
   const banner = await screen.findByRole("alert");
@@ -152,6 +170,8 @@ test("Send reveals a completed turn and lights only its reported path", async ()
   measureDiagram();
   await open(); await signIn(); await runBob();
   await screen.findByTestId("console-answer");
+  await revealPanel("console-flow-panel");
+  await revealPanel("console-activity-panel");
   expect(screen.getAllByTestId("console-trace-row")).toHaveLength(5);
   expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "console-main console-worker console-delegate console-mcp");
 });
@@ -159,16 +179,23 @@ test("Send reveals a completed turn and lights only its reported path", async ()
 test("Step stages a preset, sends one request, and reveals rows and diagram edges together", async () => {
   measureDiagram();
   await open(); await signIn();
+  await revealPanel("console-activity-panel");
   vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
-    for (const trace of traces) emit("trace", trace);
-    emit("rendered", { html: "<p>Bob has fare-payments-api access.</p>" }); emit("done", {});
+    for (const trace of traces) emit("trace", { ...trace });
+    emit("rendered", { html: "<p>Bob has fare-payments-api access.</p>" }); emit("decision", { outcome: "PERMIT", text: "Allowed action" }); emit("done", {});
   });
   await submit("What access does bob.reyes have?", true);
   await waitFor(() => expect(screen.getByRole("button", { name: "Next step" })).toBeEnabled());
   await userEvent.click(screen.getByRole("button", { name: "Next step" }));
   expect(screen.getAllByTestId("console-trace-row")).toHaveLength(1);
+  await revealPanel("console-flow-panel");
+  expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "");
   await userEvent.click(screen.getByRole("button", { name: "Next step" }));
   expect(screen.getAllByTestId("console-trace-row")).toHaveLength(2);
+  expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "console-main");
+  await userEvent.click(screen.getByRole("button", { name: "Next step" }));
+  expect(screen.getAllByTestId("console-trace-row")).toHaveLength(3);
+  expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "console-main console-worker");
   expect(chatStream).toHaveBeenCalledTimes(1);
   await userEvent.click(screen.getByRole("button", { name: "Run to end" }));
   expect(screen.getAllByTestId("console-trace-row")).toHaveLength(5);
@@ -177,6 +204,98 @@ test("Step stages a preset, sends one request, and reveals rows and diagram edge
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(chatStream).toHaveBeenCalledTimes(2);
   await waitFor(() => expect(screen.getAllByTestId("console-trace-row")).toHaveLength(5));
+});
+
+test("Real stub lights its reported exchanges and central A2A boundary without inventing agent internals", async () => {
+  measureDiagram();
+  await open(); await signIn();
+  vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
+    emit("trace", { kind: "exchange", text: "Exchange 1 accepted by PingFederate", at: "0.1s", path: "console-main" });
+    emit("trace", { kind: "exchange", text: "Exchange 2 accepted by PingFederate", at: "0.2s", path: "console-worker" });
+    emit("trace", { kind: "a2a", text: "Central agent internals are not visible", at: "0.3s", path: "console-real" });
+    emit("trace", { kind: "model", text: "An unreported model hop stays unlit", at: "0.4s" });
+    emit("rendered", { html: "<p>Stubbed Real answer</p>" }); emit("done", {});
+  });
+  await submit("What access does bob.reyes have?");
+  await revealPanel("console-flow-panel");
+  expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "console-main console-worker console-real");
+  expect(screen.queryByTestId("verdict-banner")).not.toBeInTheDocument();
+});
+
+test("An exchange without a reported path never lights model or agent internals", async () => {
+  measureDiagram();
+  await open(); await signIn();
+  vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
+    emit("trace", { kind: "exchange", text: "Exchange 1 accepted by PingFederate", at: "0.1s" });
+    emit("rendered", { html: "<p>I can review access.</p>" }); emit("done", {});
+  });
+  await submit("What are you allowed to do?");
+  await revealPanel("console-flow-panel");
+  expect(screen.getByTestId("flow")).toHaveAttribute("data-active-path", "");
+});
+
+test("Decision uses the shared verdict for reported permits and stays neutral for an unreported outcome", async () => {
+  await open();
+  expect(screen.getByTestId("console-no-decision")).toHaveTextContent("No decision yet");
+  expect(screen.queryByTestId("verdict-banner")).not.toBeInTheDocument();
+  await signIn(); await runBob();
+  const verdict = await screen.findByTestId("verdict-banner");
+  expect(verdict).toHaveAttribute("data-verdict", "allow");
+  expect(verdict).toHaveTextContent("ALLOWED");
+  expect(verdict).toHaveTextContent("reported MCP tool action");
+});
+
+test("Main-only mock answer reports a permit without inventing a tool decision", async () => {
+  await open(); await signIn();
+  vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
+    emit("trace", traces[0]); emit("trace", traces[1]); emit("rendered", { html: "<p>I can review access.</p>" });
+    emit("decision", { outcome: "PERMIT", text: "The simulated agent allowed and answered this request." }); emit("done", {});
+  });
+  await submit("What are you allowed to do?");
+  expect(await screen.findByTestId("verdict-banner")).toHaveTextContent("ALLOWED");
+});
+
+test("Step withholds the decision until Next step or Run to end reveals its activity, with no extra request", async () => {
+  await open(); await signIn();
+  vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
+    for (const trace of traces) emit("trace", { ...trace });
+    emit("rendered", { html: "<p>Bob has access.</p>" });
+    emit("decision", { outcome: "PERMIT", text: "Allowed action" }); emit("done", {});
+  });
+  await submit("What access does bob.reyes have?", true);
+  await screen.findByRole("button", { name: "Next step" });
+  expect(screen.queryByTestId("verdict-banner")).not.toBeInTheDocument();
+  expect(screen.getByTestId("console-no-decision")).toHaveTextContent(/Reveal the activity/i);
+  await userEvent.click(screen.getByRole("button", { name: "Run to end" }));
+  expect(await screen.findByTestId("verdict-banner")).toHaveTextContent("ALLOWED");
+  expect(screen.getByRole("button", { name: "Next step" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Run to end" })).toBeDisabled();
+  expect(chatStream).toHaveBeenCalledTimes(1);
+});
+
+test("A completed real answer with no reported decision never becomes allowed", async () => {
+  render(<ConsoleTab catalog={{ ...CATALOG, source: "real" }} source="real" />);
+  await signIn();
+  vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
+    emit("rendered", { html: "<p>Allowed by policy</p>" }); emit("done", {});
+  });
+  await submit("What access does bob.reyes have?");
+  await screen.findByTestId("console-answer");
+  expect(screen.queryByTestId("verdict-banner")).not.toBeInTheDocument();
+  expect(screen.getByTestId("console-no-decision")).toHaveTextContent("No outcome is inferred");
+});
+
+test("A reported decision never commits from an incomplete or failed turn", async () => {
+  await open(); await signIn();
+  vi.mocked(chatStream).mockImplementation(async (_message, emit) => {
+    emit("rendered", { html: "<p>Partial response</p>" });
+    emit("decision", { outcome: "PERMIT", text: "Unconfirmed action" });
+    throw new Error("Upstream disconnected");
+  });
+  await submit("What access does bob.reyes have?");
+  await screen.findByText("Upstream disconnected");
+  expect(screen.queryByTestId("verdict-banner")).not.toBeInTheDocument();
+  expect(screen.getByTestId("console-no-decision")).toHaveTextContent("No decision yet");
 });
 
 test("Settings sends each optional scope only to its exchange; long prompt and claim wrap", async () => {
@@ -216,6 +335,7 @@ test("Reset after a partial identity-token cannot restore stale-looking tokens o
   expect(screen.queryByText("Main actor token")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Reset Console" }));
   expect(screen.queryByText("Partial answer")).not.toBeInTheDocument();
+  await revealPanel("console-activity-panel");
   expect(screen.getByText("No trace entries yet.")).toBeInTheDocument();
   expect(screen.getByTestId("console-empty-tokens")).toBeInTheDocument();
   expect(screen.queryByText("Main actor token")).not.toBeInTheDocument();
@@ -232,6 +352,7 @@ test("a completed error turn has a terminal empty state", async () => {
   vi.mocked(chatStream).mockImplementation(async (_message, emit) => { emit("error", { reason: "Turn stopped before traces" }); });
   await submit("What access does bob.reyes have?");
   await screen.findByText("Turn stopped before traces");
+  await revealPanel("console-activity-panel");
   await screen.findByText("Turn complete. No trace entries were recorded.");
   expect(screen.getByTestId("console-empty-trace")).toHaveTextContent("No trace entries were recorded.");
   expect(screen.queryByRole("button", { name: "Next step" })).not.toBeInTheDocument();
@@ -239,6 +360,7 @@ test("a completed error turn has a terminal empty state", async () => {
 
 test("Clear after completion restores the initial trace message", async () => {
   await open(); await signIn(); await runBob();
+  await revealPanel("console-activity-panel");
   await screen.findByTestId("console-answer");
   await userEvent.click(screen.getByRole("button", { name: "Clear", exact: true }));
   expect(screen.getByTestId("console-empty-trace")).toHaveTextContent("No trace entries yet.");
@@ -259,6 +381,8 @@ test("a failed turn cannot set a stale error while Reset reloads state", async (
   await screen.findByRole("button", { name: "Sign in" });
   await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await revealPanel("console-token-panel");
+  await revealPanel("console-activity-panel");
   expect(screen.getByTestId("console-empty-tokens")).toBeInTheDocument();
   expect(screen.getByTestId("console-empty-trace")).toHaveTextContent("No trace entries yet.");
 });
@@ -277,6 +401,7 @@ test("a delayed sign-in response cannot restore credentials after Reset", async 
   resolveSignIn({ signedIn: true, token: { id: "late", label: "Stale token" }, tokens: [{ id: "late", label: "Stale token" }] });
   await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
   expect(screen.getByText("Sign-in required")).toBeInTheDocument();
+  await revealPanel("console-token-panel");
   expect(screen.getByTestId("console-empty-tokens")).toBeInTheDocument();
   expect(screen.queryByText("Stale token")).not.toBeInTheDocument();
 });
